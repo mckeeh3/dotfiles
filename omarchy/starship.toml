@@ -30,7 +30,7 @@ Arch = ''
 Linux = ''
 
 [directory]
-style = 'bold fg:#eeeeee bg:#5fafff'
+style = 'bold fg:#1c1c1c bg:#5fafff'
 format = '[  $path$read_only ]($style)[](fg:#5fafff)'
 truncation_length = 0
 truncate_to_repo = false
