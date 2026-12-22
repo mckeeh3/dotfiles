@@ -54,6 +54,7 @@ absolute paths. Do not run the legacy `arch-linux-setup.sh` on Omarchy.
 | Zellij | Installed; `default_shell "/usr/bin/zsh"` | Requires Zsh |
 | Herdr pane shell | Requested: `[terminal] default_shell = "/usr/bin/zsh"` | Requires Zsh; see section 7's Herdr setup |
 | Login apps | Zen on workspace 1; Ghostty + Zellij session `dotfiles` on workspace 4 | Portable preference; see section 7a |
+| MEGAsync | Start in the tray at login without opening a window | Each PC, see [section 16a](#16a-megasync) |
 | Boot/login services | Inventory and exposure checks in section 17 | Review per PC; do not copy blindly |
 | Docker CLI | Requested: sudoless (normal user in `docker` group) | Root-equivalent; confirm per PC (section 18) |
 | Account/login shell | `/usr/bin/bash` | Retain; no `chsh` |
@@ -87,6 +88,8 @@ Already installed names are skipped. This only installs missing entries; it does
 not upgrade or remove apps, alter defaults, configure networking, or replace the
 shell dependency steps below. Review AUR sources before installation. Report
 applied, skipped, and failed packages; do not silently substitute package variants.
+On each PC, follow [section 16a](#16a-megasync) to configure MEGAsync background
+startup, even if the package was already installed.
 
 ## 1. Shells, prompt, and Ghostty
 
@@ -1249,6 +1252,44 @@ consent and are not performed by this setup. Troubleshoot with
 and device identifiers out of reports. To undo autostart on request, use
 `systemctl --user disable --now syncthing.service`; preserve configuration and data.
 
+## 16a. MEGAsync
+
+Open MEGAsync (`megasync-bin`), sign in on this PC, and enable its launch-at-startup
+preference. Confirm `~/.config/autostart/megasync.desktop` exists. At login,
+systemd generates `app-megasync@autostart.service` from that entry. Do not enable
+the generated service manually or add a second launch to Hyprland.
+
+MEGAsync can open a window if it starts before the tray is ready. The
+[systemd drop-in](megasync/wait-for-tray.conf) waits for a tray host to register
+before starting the app. From the repository root, run as the desktop user:
+
+```bash
+src=omarchy/megasync/wait-for-tray.conf
+dest="$HOME/.config/systemd/user/app-megasync@autostart.service.d/wait-for-tray.conf"
+if [[ -L "$dest" || -e "$dest" ]]; then
+  if [[ ! -L "$dest" && -f "$dest" ]] && cmp -s "$src" "$dest"; then
+    echo 'MEGAsync tray wait already installed.'
+  else
+    echo "Inspect and back up $dest before merging. Nothing changed."
+  fi
+else
+  install -Dm644 "$src" "$dest" && systemctl --user daemon-reload
+fi
+```
+
+After a manual merge, run `systemctl --user daemon-reload` too. Log out and
+back in. Confirm the MEGAsync tray icon appears without a window, then check
+that `ActiveState=active` and `DropInPaths` includes `wait-for-tray.conf`:
+
+```bash
+systemctl --user show app-megasync@autostart.service -p ActiveState -p DropInPaths
+```
+
+If the tray never registers, startup times out after 45 seconds. Check the
+Omarchy tray and `journalctl --user -b -u app-megasync@autostart.service`.
+To undo the wait, remove only the drop-in you installed or restore its backup,
+then run `systemctl --user daemon-reload`. Leave the app's own login entry intact.
+
 ## 17. What starts at boot and login
 
 This is the startup inventory observed on 2026-11-05 (Omarchy 4.5.0-3
@@ -1288,7 +1329,7 @@ Check with `systemctl list-unit-files --state=enabled` and `systemctl list-timer
 | Omarchy shell/bar, first-run provisioning, power-profile init, monitor watch, `udiskie` automount, `herdr server`, `post-boot` hook | Omarchy | `/usr/share/omarchy/default/hypr/autostart.lua` (`herdr server` is new in 4.5) |
 | Zen on workspace 1; Ghostty + Zellij `dotfiles` on workspace 4 | This setup (section 7a) | `~/.config/hypr/autostart.lua` |
 | LocalSend (`--hidden`) | The app itself (its launch-at-login setting) | `~/.config/autostart/localsend_app.desktop` |
-| MEGAsync | The app itself (launch-at-startup preference, on by default) | `~/.config/autostart/megasync.desktop` |
+| MEGAsync | App login preference plus the tray wait from [section 16a](#16a-megasync) | `~/.config/autostart/megasync.desktop` and `~/.config/systemd/user/app-megasync@autostart.service.d/wait-for-tray.conf` |
 
 `~/.config/autostart/` also holds `Hidden=true` entries for `org.fcitx.Fcitx5`,
 `print-applet`, and `limine-snapper-notify`. These come from Omarchy and stop

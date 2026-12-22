@@ -20,6 +20,7 @@ application configs.
 See [shared package setup](packages/README.md) for repository and AUR app lists,
 including LocalSend and KeePass. Preview with `bash omarchy/packages/setup.sh`, then
 install missing apps with `bash omarchy/packages/setup.sh --apply` after review.
+Then set up [MEGAsync background startup](SETUP.md#16a-megasync) on each PC.
 This is a separate step; the shell installers below remain configuration-only.
 
 ## Install on a new Omarchy machine
