@@ -2,12 +2,16 @@
 
 ## Scope and source of truth
 
-This guide captures settings observed on an Omarchy **4.0.3-1** installation,
-plus the reusable shell profiles in this repository. It is an audit of current
-state, not a complete history of past agent conversations or all system changes.
+This guide captures the desired baseline for Omarchy PCs on this home LAN,
+originally audited on Omarchy **4.0.3-1**, with boot/login services rechecked on
+**4.5.0-3** and plugins/shell behavior refreshed against **4.6.3-1** (`asrock-x570-taichi`).
 Differences from packaged defaults do not necessarily prove a user customization.
-The boot/login inventory in section 17 was rechecked on 2026-11-05 with Omarchy
-**4.5.0-3** installed; the other sections still reflect the 4.0.3-1 audit.
+
+Run the read-only drift checker on any PC before making changes:
+
+```bash
+bash omarchy/check.sh
+```
 
 Use this guide together with [Bash setup](README.md) and
 [Zsh setup](zsh/README.md). The repository must remain at its installed location:
@@ -28,8 +32,11 @@ absolute paths. Do not run the legacy `arch-linux-setup.sh` on Omarchy.
 4. Never edit `/usr/share/omarchy/`. Read its defaults, but put overrides in
    `~/.config/`. Never run `omarchy refresh ...` without explicit confirmation:
    it resets customization.
-5. Keep credentials, SSH host inventories, histories, browser profiles, agent
-   sessions, device identifiers, and local overrides out of version control.
+5. Keep credentials, histories, browser profiles, agent sessions, device
+   identifiers, and local overrides out of version control. Note: `ssh2.config`
+   intentionally tracks private RFC1918 home-LAN IPs (no credentials) for this
+   fleet; this repository is public on GitHub, so never add secrets, usernames,
+   or public endpoints to `ssh2.config`.
 6. Before **every setup step**, check whether its desired state is already met.
    If so, skip mutation and report it as already configured. In particular, do not
    rerun installers, reapply themes, update plugins, or rewrite files just because
@@ -60,11 +67,12 @@ absolute paths. Do not run the legacy `arch-linux-setup.sh` on Omarchy.
 | Account/login shell | `/usr/bin/bash` | Retain; no `chsh` |
 | Shell profiles | Repository Bash fallback and Zsh profile | Use existing installers |
 | Akka CLI | Requested: `/usr/local/bin/akka`, with Zsh completion | Install from upstream if missing; see section 1 |
-| Starship prompt | `omarchy/starship.toml` (Arch Powerline preset) | Default for new installs; existing configs require `--replace-starship` |
-| Desktop theme | `stellar` | Install from `cicorias/omarchy-stellar-theme`, then activate (section 5) |
+| Starship prompt | `omarchy/starship-prompts/arch-powerline.toml` (`omarchy/starship.toml` symlink) | Default for new installs; existing configs require `--replace-starship` |
+| Desktop theme | `stellar` | Install from `cicorias/omarchy-stellar-theme`, then run `bash omarchy/themes/stellar/setup.sh --apply` (section 5) |
 | Default agent | `pi` | Optional; install/authenticate separately |
 | Pi packages | `@narumitw/pi-usage`, `pi-intercom`, `pi-subagents`, `pi-web-access` | Required for Pi setup; install globally for the user (section 5) |
-| Agent skills | `unslop` | Install for Pi, Codex, and Claude from `omarchy/skills/` (section 5) |
+| Agent skills | `unslop` | Install for Pi, Codex, Claude, and Gemini from `omarchy/skills/` (section 5) |
+| Community plugins | `omaplug`, `omasettings`, `omacontrol`, `activity-monitor`, `app-launcher`, `expose`, `cursorforge` | Enabled on Omarchy 4.6.3-1 baseline (sections 8–15); `ai-usage-bar` optional |
 
 ## Shared apps on every Omarchy PC
 
@@ -327,12 +335,16 @@ selection_background = "#f0f6fc"
 selection_foreground = "#0d1117"
 ```
 
-Before final activation, apply [the tracked contrast override](themes/stellar/README.md)
-from `omarchy/themes/stellar/colors.toml`. Inspect and back up the installed
-palette first. If it has other custom colors, merge only these three settings
-rather than replacing the palette. Skip the write if they already match.
-When reapplying Stellar, set `OMARCHY_THEME_SKIP_BACKGROUND=1` to keep the
-current wallpaper.
+Before final activation, preview and apply [the tracked contrast override](themes/stellar/README.md):
+
+```bash
+bash omarchy/themes/stellar/setup.sh
+bash omarchy/themes/stellar/setup.sh --apply
+```
+
+This merges only the three selection settings into `~/.config/omarchy/themes/stellar/colors.toml`
+(preserving other custom colors), backs up the previous file, and reapplies Stellar
+with `OMARCHY_THEME_SKIP_BACKGROUND=1` only when needed so the wallpaper stays intact.
 
 Reapply Stellar only if the theme is not active or its generated colors are stale.
 Check `~/.local/state/omarchy/current/theme/gum_env.lua` for
@@ -400,10 +412,10 @@ already present before setup.
 
 ### Shared agent skills
 
-Install the repository's agent skills for Pi, Codex, and Claude separately from
-Pi packages. `unslop` is the first skill; the installer picks up any additional
-skill directories. Read [skill setup](skills/README.md) and review the skill
-contents before applying. With consent, run from the repository root:
+Install the repository's agent skills for Pi, Codex, Claude, and Gemini/Antigravity
+separately from Pi packages. `unslop` is the first skill; the installer picks up
+any additional skill directories. Read [skill setup](skills/README.md) and review
+the skill contents before applying. With consent, run from the repository root:
 
 ```bash
 bash omarchy/skills/setup.sh
@@ -501,12 +513,16 @@ omarchy pkg add zellij zsh
 ```
 
 Apply the repository Zsh profile from section 1 as well to reproduce shell
-behavior, not just the shell executable. Back up the target Zellij config, then
-merge the single top-level `default_shell` setting above. Update any existing
-active setting rather than appending a duplicate. If the config does not exist,
-create its parent directory and a minimal `config.kdl` containing that setting;
-there is no need to copy a full generated defaults file. Preserve existing
-keybindings, themes, layouts, and plugins.
+behavior, not just the shell executable. Then preview and apply the Zsh default
+pane shell for both Zellij and Herdr (whichever are installed):
+
+```bash
+bash omarchy/zsh/panes-setup.sh
+bash omarchy/zsh/panes-setup.sh --apply
+```
+
+This backs up existing configs, updates or adds `default_shell` in place without
+duplicating keys, preserves other settings, and reloads a running Herdr server.
 
 The normal location is `${XDG_CONFIG_HOME:-$HOME/.config}/zellij/config.kdl`.
 Check `ZELLIJ_CONFIG_FILE`, `ZELLIJ_CONFIG_DIR`, and any launcher `--config` or
@@ -621,9 +637,7 @@ section when following this full setup runbook.
 
 ## 8. Omarchy plugins: Omaplug (Plugin Manager)
 
-**Requested addition, not an observed installed customization:** Omaplug was not
-present in the local plugin inventory when checked. This guide documents how to
-add it on a destination; documenting it does not install it on the source machine.
+**Installed and enabled on the Omarchy 4.6.3-1 baseline PC (`asrock-x570-taichi`).**
 
 - Marketplace: <https://plugins.omarchy.org/plugin.html?id=omaplug>
 - Upstream: <https://github.com/fross100/omaplug>
@@ -699,9 +713,9 @@ removal is requested, use `omarchy plugin remove omaplug`; preserve unrelated
 plugins and bar settings. Record the installed commit/version and validation
 results in the destination setup report.
 
-## 9. Omarchy plugins: OmaSettings
+## 9. Omarchy plugins: OmaSettings (and OmaControl)
 
-**Requested addition, not currently installed on the audited machine.**
+**Installed and enabled on the Omarchy 4.6.3-1 baseline PC (`asrock-x570-taichi`), alongside `io.github.twiking.omacontrol` (OmaControl).**
 
 - Marketplace: <https://plugins.omarchy.org/plugin.html?id=io.github.twiking.omasettings>
 - Upstream and usage: <https://github.com/twiking/omasettings>
@@ -789,7 +803,7 @@ reconciling its loader and validating Hyprland afterward.
 
 ## 10. Omarchy plugins: Activity Monitor
 
-**Requested addition, not currently installed on the audited machine.**
+**Installed and enabled on the Omarchy 4.6.3-1 baseline PC (`asrock-x570-taichi`).**
 
 - Marketplace: <https://plugins.omarchy.org/plugin.html?id=stappmus.activity-monitor>
 - Upstream: <https://github.com/stappmus/omarchy-activity-monitor>
@@ -875,7 +889,7 @@ version/commit, any optional components, and validation results.
 
 ## 11. Omarchy plugins: App Launcher
 
-**Requested addition, not currently installed on the audited machine.**
+**Installed and enabled on the Omarchy 4.6.3-1 baseline PC (`asrock-x570-taichi`).** On the baseline PC, App Launcher is opened from its left bar icon; no custom `SUPER + A` keybinding override is added to `bindings.lua`.
 
 - Marketplace: <https://plugins.omarchy.org/plugin.html?id=tyrsolution.app-launcher>
 - Upstream: <https://github.com/Tyrsolution/omarchy-app-launcher>
@@ -998,7 +1012,7 @@ integrations, and actual validation results.
 
 ## 12. Omarchy plugins: Exposé window overview
 
-**Requested addition, not currently installed on the audited machine.**
+**Installed and enabled on the Omarchy 4.6.3-1 baseline PC (`asrock-x570-taichi`).** On the baseline PC, Exposé uses its default hot corner; no custom `SUPER + A` keybinding override is added to `bindings.lua`.
 
 - Marketplace: <https://plugins.omarchy.org/plugin.html?id=expose.window-overview>
 - Upstream: <https://github.com/kristofferR/omarchy-expose>
@@ -1109,9 +1123,9 @@ settings in its `shell.json` entry, but manual binding/gesture changes still nee
 explicit rollback. Preserve unrelated configuration and record installed
 version/commit, selected hot-corner behavior, optional integrations, and checks.
 
-## 13. Omarchy plugins: AI Usage Bar
+## 13. Omarchy plugins: AI Usage Bar (optional)
 
-**Requested addition; installation and upstream requirements have not been audited.**
+**Optional plugin; not installed on the Omarchy 4.6.3-1 baseline PC.**
 
 - Upstream: <https://github.com/gladimdim/omarchy-ai-usage-bar>
 
@@ -1161,7 +1175,7 @@ removing mise. Validate in fresh terminals with `sdk current`, `java -version`,
 
 ## 15. Omarchy plugins: OmCursor Forge
 
-**Requested addition; not installed or runtime-verified as part of this guide.**
+**Installed and enabled on the Omarchy 4.6.3-1 baseline PC (`asrock-x570-taichi`).**
 
 - Upstream: <https://github.com/ErikBurdett/omcursor-forge>
 - Plugin ID: `io.github.erikburdett.cursorforge`
@@ -1221,7 +1235,8 @@ omarchy pkg add syncthing
 Enable/start only if not already enabled/running, as the normal user (no sudo):
 
 ```bash
-systemctl --user enable --now syncthing.service
+bash omarchy/syncthing/setup.sh
+bash omarchy/syncthing/setup.sh --apply
 ```
 
 This starts with the user's systemd session. Do not enable lingering or a second
@@ -1259,22 +1274,13 @@ preference. Confirm `~/.config/autostart/megasync.desktop` exists. At login,
 systemd generates `app-megasync@autostart.service` from that entry. Do not enable
 the generated service manually or add a second launch to Hyprland.
 
-MEGAsync can open a window if it starts before the tray is ready. The
-[systemd drop-in](megasync/wait-for-tray.conf) waits for a tray host to register
-before starting the app. From the repository root, run as the desktop user:
+MEGAsync can open a window if it starts before the tray is ready. Preview and
+install the [systemd drop-in](megasync/wait-for-tray.conf) from the repository
+root as the desktop user:
 
 ```bash
-src=omarchy/megasync/wait-for-tray.conf
-dest="$HOME/.config/systemd/user/app-megasync@autostart.service.d/wait-for-tray.conf"
-if [[ -L "$dest" || -e "$dest" ]]; then
-  if [[ ! -L "$dest" && -f "$dest" ]] && cmp -s "$src" "$dest"; then
-    echo 'MEGAsync tray wait already installed.'
-  else
-    echo "Inspect and back up $dest before merging. Nothing changed."
-  fi
-else
-  install -Dm644 "$src" "$dest" && systemctl --user daemon-reload
-fi
+bash omarchy/megasync/setup.sh
+bash omarchy/megasync/setup.sh --apply
 ```
 
 After a manual merge, run `systemctl --user daemon-reload` too. Log out and
@@ -1468,13 +1474,11 @@ other Zellij settings and session state were not exported.
 
 ## Final verification and reporting
 
-Run the repository's isolated tests (see the shell guides for dependencies):
+Run the unified offline test suite and read-only drift checker:
 
 ```bash
-bash omarchy/tests/test.sh
-bash omarchy/tests/zsh-setup.sh
-python3 omarchy/tests/history-interactive.py
-python3 omarchy/tests/zsh-interactive.py
+bash omarchy/tests/run-all.sh
+bash omarchy/check.sh
 ghostty +validate-config
 hyprctl configerrors
 ```

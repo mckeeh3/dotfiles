@@ -1,8 +1,9 @@
 # Shared agent skills
 
-The tracked skills in this directory are installed for Pi, Codex, and Claude.
-Currently this includes `unslop`. Review each `SKILL.md` and any files beside it
-before installation: agents may follow instructions in these files.
+The tracked skills in this directory are installed for Pi, Codex, Claude, and
+Gemini/Antigravity. Currently this includes `unslop`. Review each `SKILL.md`
+and any files beside it before installation: agents may follow instructions in
+these files.
 
 From the repository root, run as your normal user:
 
@@ -12,9 +13,10 @@ bash omarchy/skills/setup.sh --apply
 ```
 
 The first command previews changes. The second creates links at
-`~/.pi/agent/skills/<name>`, `~/.codex/skills/<name>`, and
-`~/.claude/skills/<name>`. The Pi directory follows `PI_CODING_AGENT_DIR` if set;
-the Codex directory follows `CODEX_HOME` if set. The installer does not install
+`~/.pi/agent/skills/<name>`, `~/.codex/skills/<name>`,
+`~/.claude/skills/<name>`, and `~/.gemini/config/skills/<name>`. The Pi
+directory follows `PI_CODING_AGENT_DIR` if set; the Codex directory follows
+`CODEX_HOME` if set. The installer does not install
 agents, change settings or credentials, or replace existing files. If a skill
 already exists at a destination and is not the expected link, it stops before
 making any changes. Inspect and move that entry aside yourself before rerunning.

@@ -6,7 +6,8 @@ see [Java/Maven setup](java/README.md). When setting up Pi, also install the
 [global Pi packages](SETUP.md#global-pi-packages): `@narumitw/pi-usage`,
 `pi-intercom`, `pi-subagents`, and `pi-web-access`.
 Install the [shared agent skills](skills/README.md) separately for Pi, Codex,
-and Claude; the current list includes `unslop`.
+Claude, and Gemini/Antigravity; the current list includes `unslop`. Run
+`bash omarchy/check.sh` on any PC for a read-only drift audit against this setup.
 
 Reusable Bash customizations layered around Omarchy's packaged defaults, plus a
 tracked Starship prompt. Bash stays the system/login-shell fallback; use the
@@ -39,8 +40,8 @@ bash omarchy-setup.sh --replace-bashrc --replace-starship
 ```
 
 This replaces `.bashrc` with a small loader pointing at this repository and
-installs `omarchy/starship.toml` (the Arch Powerline prompt) to
-`${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml`.
+installs `omarchy/starship-prompts/arch-powerline.toml` (also symlinked as
+`omarchy/starship.toml`) to `${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml`.
 It also links `~/.local/bin/ssh2` to this repository's `ssh2` script, which reads
 `ssh2.config` beside the original script. An existing different command or link
 is left untouched; review and move it aside before rerunning the installer.
@@ -124,6 +125,8 @@ Tokyo Night remains available with `starship-prompt tokyo-night`.
    Readline editing with Ctrl+R reverse search.
 4. SDKMAN is initialized if installed (see the optional Java/Maven setup above).
 5. An optional local override is sourced.
+6. Interactive SSH sessions switch to `zsh` when `~/.zshrc` exists and `zsh` is
+   installed; set `DOTFILES_KEEP_BASH=1` to stay in Bash over SSH.
 
 Repeatedly sourcing the loader in the same shell does not reinitialize it. Open
 a new terminal to apply changes to the tracked profile or local overrides.
@@ -182,18 +185,14 @@ Open a new terminal. Backups and the repository are retained for your review.
 
 ## Validate
 
+Run the full offline test suite (syntax checks, Starship prompt checks, Bash/Zsh
+installers, packages, Java, skills, repeatable setup helpers, drift checker,
+`ssh2`/mDNS tests, and PTY interactive shell tests):
+
 ```bash
-bash -n omarchy-setup.sh
-for file in omarchy/bash/*.sh omarchy/tests/*.sh; do
-  bash -n "$file" || break
-done
-STARSHIP_CONFIG=omarchy/starship.toml starship prompt >/dev/null
-for prompt in omarchy/starship-prompts/*.toml; do
-  STARSHIP_CONFIG="$prompt" starship prompt >/dev/null || break
-done
-bash omarchy/tests/test.sh
-# Requires Python 3; uses a temporary HOME and a PTY.
-python3 omarchy/tests/history-interactive.py
+bash omarchy/tests/run-all.sh
+# Skip slow PTY interactive tests during iteration:
+bash omarchy/tests/run-all.sh --fast
 ```
 
 The test suite uses temporary homes, a mock Omarchy path for installer checks,

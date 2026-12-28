@@ -5,36 +5,21 @@ on the theme's near-white highlight, fixing invisible selected Yes/No buttons in
 Gum and selected text in Ghostty and other generated terminal configs. Normal
 foreground text stays light on the dark terminal background.
 
-After installing Stellar, inspect `~/.config/omarchy/themes/stellar/colors.toml`.
-If it has other custom colors, back it up and merge only `selection = "#f0f6fc"`,
-`selection_background = "#f0f6fc"`, and `selection_foreground = "#0d1117"`.
-Otherwise, after approving replacement, run from the dotfiles repository root:
+After installing Stellar, preview and apply the contrast override from the
+dotfiles repository root:
 
 ```bash
-(
-  set -e
-  target=$HOME/.config/omarchy/themes/stellar/colors.toml
-  if ! cmp -s omarchy/themes/stellar/colors.toml "$target"; then
-    # Inspect symlinks before replacement; do not write through them.
-    if [ -L "$target" ]; then
-      printf 'Palette is a symlink; review its target before proceeding.\n' >&2
-      exit 1
-    fi
-    mkdir -p "$(dirname "$target")"
-    if [ -f "$target" ]; then
-      backup=$(mktemp -d "$HOME/.config/omarchy/themes/stellar-colors.bak.XXXXXXXX")
-      cp -a -- "$target" "$backup/colors.toml"
-      printf 'Palette backup: %s\n' "$backup/colors.toml"
-    fi
-    cp omarchy/themes/stellar/colors.toml "$target"
-    OMARCHY_THEME_SKIP_BACKGROUND=1 omarchy theme set stellar
-  fi
-)
+bash omarchy/themes/stellar/setup.sh
+bash omarchy/themes/stellar/setup.sh --apply
 ```
 
-If the palette already matches, skip replacement. Reapply Stellar with
-`OMARCHY_THEME_SKIP_BACKGROUND=1 omarchy theme set stellar` only if it is not
-active or generated colors are stale. The setting preserves the current wallpaper.
+The script merges only `selection = "#f0f6fc"`, `selection_background = "#f0f6fc"`,
+and `selection_foreground = "#0d1117"` into
+`~/.config/omarchy/themes/stellar/colors.toml` (preserving any other custom
+colors), backs up the previous file into `stellar-colors.bak.XXXXXXXX/colors.toml`,
+refuses symlinks, and reapplies Stellar with `OMARCHY_THEME_SKIP_BACKGROUND=1`
+only when needed.
+
 Verify that `~/.local/state/omarchy/current/theme/gum_env.lua` sets the selected
 foreground to `#0d1117` and selected background to `#f0f6fc`.
 

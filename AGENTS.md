@@ -1,38 +1,39 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-This repository stores shell/editor terminal dotfiles for macOS and Arch Linux.
+This repository's primary focus is configuring and keeping Omarchy Linux PCs
+consistent across a home LAN, while retaining legacy Arch Linux and macOS configs.
 
-- `src/arch-linux/`: shared Arch configs (`zshrc`, `vimrc`, `alacritty.toml`, etc.)
-- `src/mac/`: shared macOS configs with matching file names
-- `arch-linux/` and `mac/`: platform app configs (for example `ghostty-config`)
-- `omarchy/`: Omarchy Bash/Zsh profiles, Ghostty shell config, Starship presets, and tests
-- `src/tmux/`: tmux local config (`tmux.conf.local`)
-- `src/lvim/`: LunarVim config (`config.lua`)
-- `src/neovim/scripts/`: helper scripts for moving Neovim profile folders
-- `zed/`: editor-specific local settings
+- `omarchy/`: Omarchy runbook (`SETUP.md`), drift checker (`check.sh`), Bash/Zsh profiles, Ghostty shell config, Starship presets, shared packages, skills, Java/SDKMAN, mDNS, MEGAsync, Syncthing, Stellar theme contrast, and automated tests
+- `omarchy-setup.sh` and `omarchy-zsh-setup.sh`: top-level Omarchy shell installers
+- `ssh2`, `ssh2.config`, `lib/ssh2-*.sh`, `tests/test_ssh2*.py`: LAN SSH target picker, mDNS discovery, and SSH config sync
+- `arch-linux/` and `mac/`: legacy standalone platform app configs
+- `src/`: legacy configs (`src/arch-linux/`, `src/mac/`, `src/tmux/`, `src/lvim/`, `src/neovim/scripts/`)
 
-The repository is moving away from `src/`. Prefer the top-level platform directories (`arch-linux/`, `mac/`, `omarchy/`) for new and migrated configs. Keep unrelated legacy files in place unless explicitly migrating them; apply machine-specific overrides only where needed.
+Prefer `omarchy/` for all Omarchy changes and `arch-linux/` or `mac/` only if touching legacy platform configs. Keep unrelated legacy files in place unless explicitly migrating them; apply machine-specific overrides only where needed.
 
 ## Build, Test, and Development Commands
-There is no build step; changes are validated by linting and loading configs.
+There is no build step; validate changes with the unified offline test runner and drift checker.
 
-- `bash -n src/neovim/scripts/*.sh`: syntax-check Neovim helper scripts
-- `lua -e "dofile('src/lvim/config.lua')"`: quick syntax check for LunarVim Lua config
-- `tmux -f src/tmux/tmux.conf.local -L dotfiles-test new -d && tmux -L dotfiles-test kill-server`: validate tmux config parses
+- `bash omarchy/tests/run-all.sh`: run all syntax checks, Starship prompt checks, Omarchy setup/drift tests, `ssh2`/mDNS unit tests, and PTY interactive shell tests
+- `bash omarchy/tests/run-all.sh --fast`: same suite without the slower PTY interactive tests
+- `bash omarchy/check.sh`: read-only drift audit comparing the current Omarchy PC against the repository baseline (supports `--only-issues` and `--no-fail`)
+- Legacy checks (only when touching legacy files):
+  - `bash -n src/neovim/scripts/*.sh`
+  - `lua -e "dofile('src/lvim/config.lua')"`
+  - `tmux -f src/tmux/tmux.conf.local -L dotfiles-test new -d && tmux -L dotfiles-test kill-server`
 - `git status` and `git diff`: review exact config changes before commit
 
 ## Coding Style & Naming Conventions
-- Shell scripts: Bash with 2-space indentation; keep scripts idempotent and guard destructive moves with checks.
+- Shell scripts: Bash with 2-space indentation; keep scripts idempotent, preview-by-default (`--apply` or `--replace-*` to mutate), and guard destructive moves/symlinks with checks.
 - Lua (`src/lvim/config.lua`): concise option blocks; group plugin declarations in `lvim.plugins`.
 - Config filenames should match target tools exactly (`zshrc`, `vimrc`, `alacritty.toml`).
-- New platform files should follow the top-level layout: `<platform>/<tool-file>` (or the platform's existing tool subdirectory).
+- New Omarchy setup scripts should follow `omarchy/<area>/setup.sh` with an offline test under `omarchy/tests/`.
 
 ## Testing Guidelines
-No centralized automated test suite exists. Use tool-native parse checks and manual smoke tests:
+Run `bash omarchy/tests/run-all.sh` (or `--fast` during iteration, then full before commit) whenever changing `omarchy/`, `omarchy-*.sh`, `ssh2`, or `lib/ssh2-*.sh`. All tests use temporary `HOME` directories and mocks so they never alter live configs or install packages.
 
-- Run syntax checks above for touched files.
-- For shell changes, open a fresh shell: `zsh -f` then source the updated file selectively.
+- For shell changes, also smoke-test in a fresh shell (`exec bash` / `exec zsh`).
 - For editor/terminal configs, start the tool with the updated config and confirm startup has no errors.
 
 ## Commit & Pull Request Guidelines

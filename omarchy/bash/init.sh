@@ -26,7 +26,7 @@ if [[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/bash.local.sh ]]; then
   source "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/bash.local.sh"
 fi
 
-# Switch interactive SSH sessions to zsh; non-interactive shells return above.
-if [[ -n ${SSH_CONNECTION:-} ]] && command -v zsh >/dev/null 2>&1; then
+# Switch interactive SSH sessions to zsh when configured; set DOTFILES_KEEP_BASH=1 to stay in Bash.
+if [[ -n ${SSH_CONNECTION:-} && -z ${DOTFILES_KEEP_BASH:-} && -r $HOME/.zshrc ]] && command -v zsh >/dev/null 2>&1; then
   exec zsh
 fi

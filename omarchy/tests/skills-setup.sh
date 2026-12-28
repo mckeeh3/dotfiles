@@ -14,19 +14,19 @@ script="$tmp/repo/omarchy/skills/setup.sh"
 bash -n "$script"
 if bash "$script" --unknown >/dev/null 2>&1; then echo 'Accepted unknown option' >&2; exit 1; fi
 bash "$script" > "$tmp/preview"
-[[ $(grep -c '^Would link:' "$tmp/preview") == 6 ]]
-[[ ! -e "$PI_CODING_AGENT_DIR" && ! -e "$CODEX_HOME" && ! -e "$HOME/.claude" ]]
+[[ $(grep -c '^Would link:' "$tmp/preview") == 8 ]]
+[[ ! -e "$PI_CODING_AGENT_DIR" && ! -e "$CODEX_HOME" && ! -e "$HOME/.claude" && ! -e "$HOME/.gemini" ]]
 
 # A conflict anywhere must stop the run before writing even the first link.
 mkdir -p "$HOME/.claude/skills/second"
 printf 'keep\n' > "$HOME/.claude/skills/second/SKILL.md"
 if bash "$script" --apply > "$tmp/output" 2>&1; then echo 'Ignored conflict' >&2; exit 1; fi
-[[ ! -e "$PI_CODING_AGENT_DIR" && ! -e "$CODEX_HOME" ]]
+[[ ! -e "$PI_CODING_AGENT_DIR" && ! -e "$CODEX_HOME" && ! -e "$HOME/.gemini" ]]
 [[ $(< "$HOME/.claude/skills/second/SKILL.md") == keep ]]
 rm -r -- "$HOME/.claude/skills/second"
 
 bash "$script" --apply > "$tmp/output"
-for dir in "$PI_CODING_AGENT_DIR/skills" "$CODEX_HOME/skills" "$HOME/.claude/skills"; do
+for dir in "$PI_CODING_AGENT_DIR/skills" "$CODEX_HOME/skills" "$HOME/.claude/skills" "$HOME/.gemini/config/skills"; do
   for name in unslop second; do
     [[ -L "$dir/$name" ]]
     [[ $(readlink -- "$dir/$name") == "$tmp/repo/omarchy/skills/$name" ]]
@@ -35,7 +35,7 @@ for dir in "$PI_CODING_AGENT_DIR/skills" "$CODEX_HOME/skills" "$HOME/.claude/ski
 done
 bash "$script" --apply > "$tmp/output"
 grep -q 'No new skill links needed' "$tmp/output"
-[[ $(grep -c '^Already linked:' "$tmp/output") == 6 ]]
+[[ $(grep -c '^Already linked:' "$tmp/output") == 8 ]]
 
 # A dangling symlink is not safe to overwrite either.
 rm -- "$HOME/.claude/skills/second"

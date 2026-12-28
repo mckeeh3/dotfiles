@@ -34,6 +34,11 @@ cmp "$HOME/.config/starship.toml" "$REPO_DIR/omarchy/starship.toml"
 cmp "$HOME/.config/starship.toml" "$REPO_DIR/omarchy/starship-prompts/arch-powerline.toml"
 # Non-interactive loading must not enable aliases, history hooks, or ble.sh.
 bash --noprofile --norc -c 'source "$HOME/.bashrc"; ! declare -F _dotfiles_history_sync >/dev/null'
+# SSH auto-switch to Zsh must stay in Bash when ~/.zshrc is absent or DOTFILES_KEEP_BASH=1.
+SSH_CONNECTION='127.0.0.1 1 127.0.0.1 22' bash --noprofile --norc -i -c 'source "$HOME/.bashrc"; printf "%s" "${BASH_VERSION:-}"' 2>/dev/null | grep -q . || fail 'SSH without ~/.zshrc did not stay in Bash'
+printf '# stub zshrc\n' > "$HOME/.zshrc"
+SSH_CONNECTION='127.0.0.1 1 127.0.0.1 22' DOTFILES_KEEP_BASH=1 bash --noprofile --norc -i -c 'source "$HOME/.bashrc"; printf "%s" "${BASH_VERSION:-}"' 2>/dev/null | grep -q . || fail 'DOTFILES_KEEP_BASH=1 did not stay in Bash'
+rm -f "$HOME/.zshrc"
 cp "$HOME/.bashrc" "$TEST_DIR/installed"
 cp "$HOME/.config/starship.toml" "$TEST_DIR/installed-starship"
 bash "$INSTALLER" >/dev/null

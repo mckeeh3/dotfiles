@@ -55,4 +55,32 @@ printf '# Symlink target\n' | cmp - "$tmp/original"
 if ZDOTDIR="$tmp/custom" bash "$installer" >/dev/null 2>&1; then
   printf 'FAIL: accepted custom ZDOTDIR\n' >&2; exit 1
 fi
+
+# Verify Akka completion caching avoids regenerating on every startup and does not truncate on error.
+mkdir -p "$tmp/akka-home/.cache" "$tmp/akka-home/.local/bin"
+cat > "$tmp/akka-home/.local/bin/akka" <<'MOCK'
+#!/usr/bin/env bash
+printf 'call\n' >> "$AKKA_CALLS"
+[[ ${AKKA_FAIL:-0} == 0 ]] || exit 1
+printf '%s\n' '#compdef akka' '_akka() { :; }'
+MOCK
+chmod +x "$tmp/akka-home/.local/bin/akka"
+: > "$tmp/akka-calls"
+env -i PATH="$tmp/akka-home/.local/bin:/usr/bin:/bin" HOME="$tmp/akka-home" ZDOTDIR="$tmp/akka-home" \
+  XDG_CACHE_HOME="$tmp/akka-home/.cache" AKKA_CALLS="$tmp/akka-calls" TERM=xterm-256color \
+  zsh -d -i -c "source '$repo/omarchy/zsh/zshrc'" >/dev/null 2>&1
+[[ $(wc -l < "$tmp/akka-calls") == 1 ]]
+grep -qx '#compdef akka' "$tmp/akka-home/.cache/zsh/completions/_akka"
+# Second startup with unchanged binary must reuse cache.
+env -i PATH="$tmp/akka-home/.local/bin:/usr/bin:/bin" HOME="$tmp/akka-home" ZDOTDIR="$tmp/akka-home" \
+  XDG_CACHE_HOME="$tmp/akka-home/.cache" AKKA_CALLS="$tmp/akka-calls" TERM=xterm-256color \
+  zsh -d -i -c "source '$repo/omarchy/zsh/zshrc'" >/dev/null 2>&1
+[[ $(wc -l < "$tmp/akka-calls") == 1 ]]
+# Newer binary triggers regeneration; failure must keep previous cached file intact.
+touch -d '+2 seconds' "$tmp/akka-home/.local/bin/akka"
+env -i PATH="$tmp/akka-home/.local/bin:/usr/bin:/bin" HOME="$tmp/akka-home" ZDOTDIR="$tmp/akka-home" \
+  XDG_CACHE_HOME="$tmp/akka-home/.cache" AKKA_CALLS="$tmp/akka-calls" AKKA_FAIL=1 TERM=xterm-256color \
+  zsh -d -i -c "source '$repo/omarchy/zsh/zshrc'" >/dev/null 2>&1
+[[ $(wc -l < "$tmp/akka-calls") == 2 ]]
+grep -qx '#compdef akka' "$tmp/akka-home/.cache/zsh/completions/_akka"
 printf 'Zsh installer tests passed.\n'

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: bash omarchy/skills/setup.sh [--apply]\nPreview links by default; --apply links all repository skills for Pi, Codex, and Claude.\n'
+  printf 'Usage: bash omarchy/skills/setup.sh [--apply]\nPreview links by default; --apply links all repository skills for Pi, Codex, Claude, and Gemini.\n'
 }
 
 case "${1:-}" in
@@ -17,7 +17,12 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 pi_dir=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
 # Resolve relative overrides the same way regardless of where the installer is run.
 [[ "$pi_dir" = /* ]] || { printf 'PI_CODING_AGENT_DIR must be an absolute path.\n' >&2; exit 1; }
-destinations=("$pi_dir/skills" "${CODEX_HOME:-$HOME/.codex}/skills" "$HOME/.claude/skills")
+destinations=(
+  "$pi_dir/skills"
+  "${CODEX_HOME:-$HOME/.codex}/skills"
+  "$HOME/.claude/skills"
+  "$HOME/.gemini/config/skills"
+)
 for dir in "${destinations[@]}"; do
   [[ "$dir" = /* ]] || { printf 'Skill destinations must be absolute paths: %s\n' "$dir" >&2; exit 1; }
 done

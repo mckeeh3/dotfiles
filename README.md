@@ -1,61 +1,50 @@
 
-# Dot files for Mac OSX and Arch Linux systems
+# Dotfiles (Omarchy PC Setup + Legacy Arch/macOS Configs)
 
-## Omarchy (Zsh in Ghostty, Bash as the default)
+The primary focus of this repository is setting up new **Omarchy** PCs on this
+home LAN and keeping their configuration consistent. See the full runbook in
+[omarchy/SETUP.md](omarchy/SETUP.md).
 
-Use the separate [Omarchy Zsh profile](omarchy/zsh/README.md) for native Zsh
-history search, suggestions, highlighting, and Vi editing in Ghostty:
+## Omarchy quick start & drift check
 
-```bash
-bash omarchy-zsh-setup.sh --ghostty
-```
-
-This keeps Bash as the login shell and preserves the existing Starship prompt.
-See the profile documentation for package dependencies, backups, and rollback.
-It does not change which terminal application the desktop launcher opens.
-
-## Omarchy (Bash fallback)
-
-Use the separate [Omarchy Bash profile](omarchy/README.md) to install the
-Zsh-like Bash customizations while retaining Omarchy's defaults:
+Check what is missing or drifted on any Omarchy PC (read-only):
 
 ```bash
-bash omarchy-setup.sh
-# To back up and replace an existing .bashrc after reviewing it:
-bash omarchy-setup.sh --replace-bashrc
-# In a fresh shell, list/select tracked Starship prompt presets:
-starship-prompt list
-starship-prompt easy-term
+bash omarchy/check.sh
+bash omarchy/check.sh --only-issues
 ```
 
-Do not use `arch-linux-setup.sh` for this profile; it installs the older Zsh and
+Core repeatable installers (preview by default unless `--apply` / `--replace-*` is passed):
+
+| Area | Command | Guide |
+| --- | --- | --- |
+| Bash fallback, Starship prompt & `ssh2` | `bash omarchy-setup.sh --replace-bashrc --replace-starship` | [omarchy/README.md](omarchy/README.md) |
+| Zsh in Ghostty | `bash omarchy-zsh-setup.sh --replace-zshrc --ghostty` | [omarchy/zsh/README.md](omarchy/zsh/README.md) |
+| Zellij & Herdr Zsh pane shells | `bash omarchy/zsh/panes-setup.sh --apply` | [omarchy/SETUP.md](omarchy/SETUP.md#7-zellij-with-zsh-as-the-default-pane-shell) |
+| Shared repo & AUR apps | `bash omarchy/packages/setup.sh --apply` | [omarchy/packages/README.md](omarchy/packages/README.md) |
+| Shared agent skills (Pi, Codex, Claude, Gemini) | `bash omarchy/skills/setup.sh --apply` | [omarchy/skills/README.md](omarchy/skills/README.md) |
+| Stellar theme selection contrast | `bash omarchy/themes/stellar/setup.sh --apply` | [omarchy/themes/stellar/README.md](omarchy/themes/stellar/README.md) |
+| MEGAsync tray-wait drop-in | `bash omarchy/megasync/setup.sh --apply` | [omarchy/SETUP.md](omarchy/SETUP.md#16a-megasync) |
+| Syncthing user service | `bash omarchy/syncthing/setup.sh --apply` | [omarchy/SETUP.md](omarchy/SETUP.md#16-syncthing) |
+| LAN SSH + Avahi mDNS advertising | `bash omarchy/mdns/setup.sh --apply` | [omarchy/mdns/README.md](omarchy/mdns/README.md) |
+| Java & Maven via SDKMAN! | `bash omarchy/java/setup.sh` | [omarchy/java/README.md](omarchy/java/README.md) |
+
+Run all offline syntax, installer, drift-check, `ssh2`, and PTY shell tests:
+
+```bash
+bash omarchy/tests/run-all.sh
+# Skip slow PTY interactive tests:
+bash omarchy/tests/run-all.sh --fast
+```
+
+Do not use `arch-linux-setup.sh` on Omarchy; it deploys the legacy Arch Zsh and
 application configs. Local overrides and installer backups stay outside Git.
 
 ## Legacy platform configs
 
-~~~bash
-.
-├── README.md
-└── src
-    ├── arch-linux  # <-- common arch linux files
-    │   ├── vimrc
-    │   └── zshrc
-    ├── arch-linux-asrock-x570  # <-- for system specific files
-    │   ├── vimrc
-    │   └── zshrc
-    ├── arch-linux-x99-extreme4  # <-- for system specific files
-    │   ├── vimrc
-    │   └── zshrc
-    ├── mac  # <-- common mac osx files
-    │   ├── vimrc
-    │   └── zshrc
-    ├── mac-2016  # <-- for system specific files
-    │   ├── vimrc
-    │   └── zshrc
-    └── mac-2019  # <-- for system specific files
-        ├── vimrc
-        └── zshrc
-~~~
+Older standalone configs remain in `arch-linux/`, `mac/`, and `src/` for
+non-Omarchy machines and reference (`arch-linux-setup.sh`, `mac-setup.sh`,
+`src/tmux/`, `src/lvim/`, `src/neovim/scripts/`).
 
 ## SSH target picker
 

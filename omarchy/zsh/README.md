@@ -54,11 +54,12 @@ include (remove the old include before rerunning). An existing `initial-command`
 in Ghostty, or an explicit `ghostty -e ...`, can override the first shell.
 
 **Open a new Ghostty window** to use Zsh. Existing shells are not replaced by a
-config reload. On this machine the desktop terminal launcher selected Foot at
-setup time: the terminal shortcut will still open Foot unless you separately
-change your preferred terminal. SSH and other terminal applications still use
-Bash by default. `echo $ZSH_VERSION` identifies a running Zsh; `$SHELL` may still
-say Bash because it describes the account's login shell.
+config reload. Interactive SSH sessions also switch to Zsh automatically via
+`omarchy/bash/init.sh` once `~/.zshrc` is installed (set `DOTFILES_KEEP_BASH=1`
+to remain in Bash over SSH). To also make Zellij and Herdr open Zsh in new panes,
+run `bash omarchy/zsh/panes-setup.sh --apply`. `echo $ZSH_VERSION` identifies a
+running Zsh; `$SHELL` may still say Bash because it describes the account's login
+shell.
 
 ## Behavior
 
@@ -74,8 +75,12 @@ say Bash because it describes the account's login shell.
   immediate execution; Esc dismisses the picker.
 - Suggestions come from history only. Right-arrow accepts an inline suggestion
   at the end of the command. Tab explicitly requests completion.
-- If `akka` is installed, startup generates its Zsh completion in
-  `${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions/_akka` before `compinit`.
+- If `akka` is installed, startup caches its Zsh completion in
+  `${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions/_akka` before `compinit`,
+  regenerating it only when missing or when the `akka` binary is newer.
+- Sources Omarchy's `env-bootstrap` when not already bootstrapped, sets
+  `LANG` from `/etc/locale.conf` if unset, and inherits `WAYLAND_DISPLAY` inside
+  Herdr panes started over SSH.
 - Syntax highlighting, Vi editing, Oh My Zsh-style Git aliases, `autocd`, and
   directory-stack shortcuts (`d`, `1`–`5`) are enabled.
 - mise, zoxide (`z`), fzf, and Starship use their native Zsh integrations.

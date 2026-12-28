@@ -4,14 +4,43 @@
 typeset -g _DOTFILES_OMARCHY_ZSH_LOADED=1
 typeset -g _DOTFILES_OMARCHY_ZSH_DIR=${${(%):-%N}:A:h}
 
-# Retain the desktop environment and add user tools without duplicating PATH.
+# Retain Omarchy's environment bootstrap and PATH precedence even when Zsh is
+# launched directly (for example by Herdr panes without going through Bash).
+if [[ -z ${_OMARCHY_ENV_BOOTSTRAPPED:-} && -r /usr/share/omarchy/default/bash/env-bootstrap ]]; then
+  source /usr/share/omarchy/default/bash/env-bootstrap
+fi
 export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 typeset -U path
 path+=("$HOME/.local/bin" "$HOME/.local/share/mise/shims")
-export EDITOR=${EDITOR:-vim}
+if [[ -z ${EDITOR:-} ]]; then
+  if (( $+commands[omarchy-launch-editor] )); then
+    export EDITOR='omarchy-launch-editor --inline'
+  else
+    export EDITOR=vim
+  fi
+fi
+export SUDO_EDITOR=${SUDO_EDITOR:-$EDITOR}
 export VISUAL=${VISUAL:-$EDITOR}
 export BROWSER=${BROWSER:-omarchy-launch-browser}
 export BAT_THEME=ansi
+export MANROFFOPT='-c'
+(( $+commands[bat] )) && export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+
+# Mirror /etc/profile.d/locale.sh for non-login SSH or Herdr panes.
+if [[ -z ${LANG:-} ]]; then
+  [[ -r /etc/locale.conf ]] && emulate sh -c '. /etc/locale.conf'
+  LANG=${LANG:-C.UTF-8}
+  export LANG LANGUAGE LC_CTYPE LC_NUMERIC LC_TIME LC_COLLATE LC_MONETARY \
+    LC_MESSAGES LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT \
+    LC_IDENTIFICATION
+fi
+
+# Inherit the live graphical Wayland display inside Herdr panes started over SSH.
+if [[ ${HERDR_ENV:-} == 1 && -z ${WAYLAND_DISPLAY:-} ]]; then
+  _dotfiles_wayland=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p')
+  [[ -n $_dotfiles_wayland && -S ${XDG_RUNTIME_DIR:-/run/user/$UID}/$_dotfiles_wayland ]] && export WAYLAND_DISPLAY=$_dotfiles_wayland
+  unset _dotfiles_wayland
+fi
 
 # Keep Zsh and Bash histories separate: their multiline formats differ.
 HISTFILE=$HOME/.zsh_history
@@ -27,7 +56,18 @@ autoload -Uz compinit
 mkdir -p -- "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions"
 fpath=("${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions" $fpath)
 if (( $+commands[akka] )); then
-  akka completion zsh > "${fpath[1]}/_akka"
+  _dotfiles_akka_bin=${commands[akka]}
+  _dotfiles_akka_comp=${fpath[1]}/_akka
+  if [[ ! -s $_dotfiles_akka_comp || $_dotfiles_akka_bin -nt $_dotfiles_akka_comp ]]; then
+    _dotfiles_akka_tmp=$(mktemp "$_dotfiles_akka_comp.XXXXXXXX") &&
+      if akka completion zsh > "$_dotfiles_akka_tmp" 2>/dev/null && [[ -s $_dotfiles_akka_tmp ]]; then
+        mv -f -- "$_dotfiles_akka_tmp" "$_dotfiles_akka_comp"
+      else
+        rm -f -- "$_dotfiles_akka_tmp"
+      fi
+    unset _dotfiles_akka_tmp
+  fi
+  unset _dotfiles_akka_bin _dotfiles_akka_comp
 fi
 compinit -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump"
 zstyle ':completion:*' menu select
