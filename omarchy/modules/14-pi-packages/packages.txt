@@ -1,0 +1,5 @@
+# Global Pi packages installed for the user (npm:<name>).
+@narumitw/pi-usage
+pi-intercom
+pi-subagents
+pi-web-access

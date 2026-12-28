@@ -22,9 +22,11 @@ cd "$repo"
 
 echo '==> Syntax checks (bash)'
 bash_scripts=(
+  bin/omarchy-ctl
   omarchy-setup.sh
   omarchy-zsh-setup.sh
   omarchy/check.sh
+  omarchy/lib/common.sh
   omarchy/bash/init.sh
   omarchy/bash/after.sh
   omarchy/packages/setup.sh
@@ -43,11 +45,16 @@ bash_scripts=(
   omarchy/tests/skills-setup.sh
   omarchy/tests/repeatable-setup.sh
   omarchy/tests/check.sh
+  omarchy/tests/omarchy-ctl.sh
   omarchy/tests/agent-docs.sh
   ssh2
   lib/ssh2-config.sh
   lib/ssh2-mdns.sh
 )
+shopt -s nullglob
+for mod_script in omarchy/modules/*/module.sh omarchy/modules/*/test.sh; do
+  bash_scripts+=("$mod_script")
+done
 for script in "${bash_scripts[@]}"; do
   bash -n "$script"
 done
@@ -66,15 +73,21 @@ if command -v starship >/dev/null 2>&1; then
   done
 fi
 
-echo '==> Omarchy shell, package, Java, skills, repeatable setup, and drift-check tests'
+echo '==> Omarchy shell, package, Java, skills, repeatable setup, ctl, and drift-check tests'
 bash omarchy/tests/test.sh
 bash omarchy/tests/zsh-setup.sh
 bash omarchy/tests/packages.sh
 bash omarchy/tests/java-setup.sh
 bash omarchy/tests/skills-setup.sh
 bash omarchy/tests/repeatable-setup.sh
+bash omarchy/tests/omarchy-ctl.sh
 bash omarchy/tests/check.sh
 bash omarchy/tests/agent-docs.sh
+
+echo '==> Auto-discovered module tests'
+for mod_test in omarchy/modules/*/test.sh; do
+  bash "$mod_test"
+done
 
 echo '==> ssh2 and mDNS unit tests'
 python3 -m unittest discover -s tests -p 'test_ssh2*.py'

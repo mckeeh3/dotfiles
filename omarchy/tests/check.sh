@@ -128,6 +128,12 @@ printf '%s\n' ghostty zsh zsh-autosuggestions zsh-syntax-highlighting zsh-histor
   fzf zoxide starship eza bat ripgrep zellij localsend keepass syncthing flea megasync-bin zen-browser-bin \
   > "$HOME/.installed-pkgs"
 
+mkdir -p "$HOME/.ssh"
+ssh-keygen -q -t ed25519 -N "" -C "test@mock" -f "$HOME/.ssh/id_ed25519"
+cp "$HOME/.ssh/id_ed25519.pub" "$HOME/.ssh/authorized_keys"
+chmod 700 "$HOME/.ssh"
+chmod 600 "$HOME/.ssh/authorized_keys"
+
 if ! MOCK_SERVICES_OK=1 MOCK_PLUGINS_OK=1 MOCK_GROUPS="users docker" bash "$check" > "$tmp/clean.out"; then
   cat "$tmp/clean.out" >&2
   fail 'expected zero exit on clean baseline'

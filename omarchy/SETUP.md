@@ -2,21 +2,25 @@
 
 ## Scope and source of truth
 
-This guide captures the desired baseline for Omarchy PCs on this home LAN,
-originally audited on Omarchy **4.0.3-1**, with boot/login services rechecked on
-**4.5.0-3** and plugins/shell behavior refreshed against **4.6.3-1** (`asrock-x570-taichi`).
-Differences from packaged defaults do not necessarily prove a user customization.
+This guide documents the design decisions, safety caveats, and manual details
+behind the 22 self-contained modules under `omarchy/modules/`, driven by
+[bin/omarchy-ctl](../bin/omarchy-ctl). The baseline was refreshed against
+Omarchy **4.6.3-1** (`asrock-x570-taichi`).
 
-Run the read-only drift checker on any PC before making changes:
+Run the CLI before making any manual changes:
 
 ```bash
-bash omarchy/check.sh
+./bin/omarchy-ctl list                 # Inspect all 22 modules & privilege tiers
+./bin/omarchy-ctl check                # Read-only drift audit (also: bash omarchy/check.sh)
+./bin/omarchy-ctl plan --user          # Preview safe non-sudo user modules
+./bin/omarchy-ctl apply --user         # Apply safe user modules in dependency order
+./bin/omarchy-ctl fleet check          # Audit all PCs in omarchy/fleet.conf
 ```
 
 Use this guide together with [Bash setup](README.md) and
 [Zsh setup](zsh/README.md). The repository must remain at its installed location:
 shell loaders and the Ghostty include refer to it. Do not copy another user's
-absolute paths. Do not run the legacy `arch-linux-setup.sh` on Omarchy.
+absolute paths. Do not run `legacy/arch-linux-setup.sh` on Omarchy.
 
 ## Rules for an agent applying this guide
 

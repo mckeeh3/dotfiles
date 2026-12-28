@@ -2,84 +2,68 @@
 name: omarchy-setup-pc
 description: >-
   Use when onboarding a new Omarchy PC or bringing a single Omarchy machine into
-  alignment with this dotfiles repository's baseline in omarchy/SETUP.md.
+  alignment with this dotfiles repository's baseline using bin/omarchy-ctl and omarchy/SETUP.md.
 ---
 
 # Omarchy PC Setup
 
-Apply this repository's Omarchy baseline safely and idempotently on a single PC.
+Apply this repository's 22-module Omarchy baseline safely and idempotently on a single PC via `bin/omarchy-ctl`.
 
 ## Rules
 
-1. Run the read-only drift checker first so you only repair missing or drifted items:
+1. Run the read-only drift audit first so you only repair missing or drifted modules:
    ```bash
-   bash omarchy/check.sh
+   ./bin/omarchy-ctl check
    ```
-2. Read the relevant sections of `omarchy/SETUP.md` before changing any desktop,
-   browser, plugin, firewall, or security setting.
-3. Never edit anything under `/usr/share/omarchy/`. Put all user overrides under `~/.config/`.
-4. Preview every script before passing `--apply` or `--replace-*`.
-5. Ask for explicit user confirmation before privileged or security-sensitive changes:
-   - AUR packages (`omarchy/packages/aur.txt`)
-   - Third-party Omarchy plugins (`omarchy plugin add`)
-   - Incoming SSH + Avahi mDNS (`omarchy/mdns/setup.sh --apply`)
-   - UFW firewall rules (`omarchy/SETUP.md` section 17)
-   - Sudoless Docker (`omarchy-setup-security-sudoless-docker`, root-equivalent)
+2. Read the relevant sections of `omarchy/SETUP.md` before changing desktop,
+   browser, plugin, firewall, or security settings.
+3. Never edit anything under `/usr/share/omarchy/`. Put user overrides under `~/.config/`.
+4. Always run `./bin/omarchy-ctl plan` before `apply`.
+5. Ask for explicit user confirmation before privileged or interactive modules
+   (`MODULE_PRIVILEGE=sudo|interactive`):
+   - `01-shell-packages`, `06-shared-apps` (AUR), `07-browser-zen`
+   - `12-plugins` (third-party plugins; never pass `--yes`)
+   - `15-akka`, `20-mdns-sshd`, `21-ufw-lan`, `22-docker-sudoless`
 6. Back up existing files outside the repository (and outside scanned skill folders
    like `~/.pi/agent/skills/`) before replacing them. Never write through symlinks.
+7. For a PC that should permanently opt out of specific modules, put
+   `SKIP_MODULES=(...)` in `~/.config/dotfiles/omarchy-ctl.local.conf` (outside Git).
 
 ## Order of Execution
 
-Run only the steps flagged as `MISSING` or `DRIFT` by `omarchy/check.sh`.
-
-### 1. Core packages and shells
-- Install missing shell/terminal packages via `omarchy pkg add` (see `omarchy/SETUP.md` section 1).
-- Apply shell loaders and Ghostty Zsh config after reviewing existing files:
-  ```bash
-  bash omarchy-setup.sh --replace-bashrc --replace-starship
-  bash omarchy-zsh-setup.sh --replace-zshrc --ghostty
-  bash omarchy/zsh/panes-setup.sh --apply
-  ```
-- Confirm `~/.config/xdg-terminals.list` starts with `com.mitchellh.ghostty.desktop`.
-
-### 2. Shared apps, services, and theme
+### 1. Inspect available modules and current drift
 ```bash
-bash omarchy/packages/setup.sh && bash omarchy/packages/setup.sh --apply
-bash omarchy/syncthing/setup.sh && bash omarchy/syncthing/setup.sh --apply
-bash omarchy/megasync/setup.sh && bash omarchy/megasync/setup.sh --apply
-bash omarchy/skills/setup.sh && bash omarchy/skills/setup.sh --apply
-bash omarchy/themes/stellar/setup.sh && bash omarchy/themes/stellar/setup.sh --apply
+./bin/omarchy-ctl list
+./bin/omarchy-ctl check --only-issues --no-fail
 ```
-- If Stellar is not yet installed, install it first with
-  `omarchy theme install https://github.com/cicorias/omarchy-stellar-theme`, then
-  run `omarchy/themes/stellar/setup.sh --apply` (which preserves the wallpaper via
-  `OMARCHY_THEME_SKIP_BACKGROUND=1`).
 
-### 3. Desktop, browser, plugins, and dev tools (see `omarchy/SETUP.md`)
-- **Hyprland appearance & login apps** (sections 2 & 7a): merge gaps/slide animations
-  into `~/.config/hypr/looknfeel.lua` and the marked login-apps block into
-  `~/.config/hypr/autostart.lua`. Validate with `hyprctl reload && hyprctl configerrors`.
-- **Idle timings** (section 3): merge `idle.screensaver = 600` and `idle.lock = 660`
-  into `~/.config/omarchy/shell.json`; validate JSON with `python3 -m json.tool`.
-- **Zen browser** (section 6): `omarchy install browser zen`, then `omarchy default browser zen`.
-- **Community plugins** (sections 8–15): inspect `OMARCHY_PATH=/usr/share/omarchy omarchy plugin list --json`;
-  install/enable missing baseline plugins without `--yes`. Do not bind `SUPER + A`
-  unless requested (App Launcher uses the bar icon; Exposé uses its hot corner).
-- **Java/Maven & Akka CLI** (sections 1 & 14): run `bash omarchy/java/setup.sh`;
-  install Akka CLI to `/usr/local/bin/akka` if missing.
-- **Pi global packages** (section 5): install missing packages from
-  `@narumitw/pi-usage`, `pi-intercom`, `pi-subagents`, `pi-web-access` via `pi install npm:<pkg>`.
-- **Networking & Docker** (sections 17 & 18): after explicit consent, run
-  `bash omarchy/mdns/setup.sh --apply`, apply LAN-scoped UFW rules, and run
-  `omarchy-setup-security-sudoless-docker`.
+### 2. Preview and apply safe non-sudo user modules
+```bash
+./bin/omarchy-ctl plan --user
+./bin/omarchy-ctl apply --user
+```
+Or target any single module independently by full or short name (e.g., `./bin/omarchy-ctl apply megasync`).
+
+### 3. Preview and apply privileged/interactive modules (after user consent)
+```bash
+./bin/omarchy-ctl plan --privileged
+./bin/omarchy-ctl apply 01-shell-packages 06-shared-apps 07-browser-zen
+./bin/omarchy-ctl apply 12-plugins 15-akka 20-mdns-sshd 21-ufw-lan 22-docker-sudoless
+```
+
+### 4. Join the PC to the passwordless SSH mesh (if part of the fleet)
+Add the PC to `omarchy/fleet.conf` (and `ssh2.config`), then run:
+```bash
+./bin/omarchy-ctl fleet apply ssh-mesh
+```
 
 ## Verification
 
 ```bash
-bash omarchy/check.sh --no-fail
+./bin/omarchy-ctl check --no-fail
 ghostty +validate-config
 hyprctl configerrors
 ```
 
-Report applied changes, backup paths, skipped items, and anything requiring a
+Report applied modules, backup paths, skipped items, and anything requiring a
 logout/reboot (such as MEGAsync autostart or Docker group membership).

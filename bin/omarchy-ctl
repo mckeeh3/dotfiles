@@ -1,0 +1,537 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+# shellcheck source=omarchy/lib/common.sh
+source "$REPO_DIR/omarchy/lib/common.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: bin/omarchy-ctl <command> [options] [module...]
+
+Commands:
+  list   [--user|--privileged|--tag <tag>]
+         List all available Omarchy setup modules.
+
+  check  [--only-issues] [--no-fail] [--user|--privileged|--tag <tag>] [module...]
+         Read-only drift audit for selected (or all) modules on this PC.
+
+  plan   [--user|--privileged|--all] [--tag <tag>] [module...]
+         Preview changes without mutating anything.
+
+  apply  [--user|--privileged|--all] [--tag <tag>] [--no-deps] [module...]
+         Idempotently apply selected modules on this PC.
+         Without module names, pass --user (safe non-sudo), --privileged, or --all.
+
+  test   [--fast] [module...]
+         Run offline tests for named modules, or the full suite if none given.
+
+  fleet  <list|sync|check|plan|apply> [options] [module...]
+         Operate across all PCs in omarchy/fleet.conf (or --hosts h1,h2).
+         Options:
+           --hosts h1,h2    Target specific fleet aliases
+           --tag <tag>      Filter fleet hosts by tag (e.g. desktop, laptop, tv)
+           --only-issues    (fleet check) Show only DRIFT and MISSING lines
+           --no-fail        (fleet check) Always exit 0
+           --tty            (fleet apply) Run privileged/interactive modules serially with ssh -t
+
+Module names can be full directory names (18-megasync) or short names (megasync).
+EOF
+}
+
+discover_all_modules() {
+  shopt -s nullglob
+  local d
+  for d in "$MODULES_DIR"/*; do
+    [[ -d $d && -r "$d/module.sh" ]] || continue
+    basename -- "$d"
+  done | sort
+}
+
+resolve_module_id() {
+  local query=$1
+  local mod
+  while IFS= read -r mod; do
+    [[ -n $mod ]] || continue
+    if [[ $mod == "$query" || ${mod#[0-9][0-9]-} == "$query" ]]; then
+      printf '%s\n' "$mod"
+      return 0
+    fi
+  done < <(discover_all_modules)
+  printf 'Unknown module: %s\n' "$query" >&2
+  return 1
+}
+
+load_module() {
+  local mod_id=$1
+  unset MODULE_ID MODULE_NAME MODULE_DESC MODULE_PRIVILEGE MODULE_DEPS MODULE_TAGS
+  unset -f mod_check mod_plan mod_apply mod_fleet_apply 2>/dev/null || true
+  MODULE_ID=$mod_id
+  MODULE_DIR="$MODULES_DIR/$mod_id"
+  MODULE_NAME=${mod_id#[0-9][0-9]-}
+  MODULE_DESC=""
+  MODULE_PRIVILEGE="user"
+  MODULE_DEPS=""
+  MODULE_TAGS=""
+  # shellcheck disable=SC1090
+  source "$MODULE_DIR/module.sh"
+}
+
+matches_filters() {
+  local priv_filter=$1 tag_filter=$2
+  if [[ $priv_filter == user && $MODULE_PRIVILEGE != user ]]; then
+    return 1
+  fi
+  if [[ $priv_filter == privileged && $MODULE_PRIVILEGE == user ]]; then
+    return 1
+  fi
+  if [[ -n $tag_filter ]] && ! module_has_tag "$tag_filter"; then
+    return 1
+  fi
+  return 0
+}
+
+select_modules() {
+  local priv_filter=$1 tag_filter=$2
+  shift 2
+  local requested=("$@")
+  local selected=() mod resolved
+  if (( ${#requested[@]} > 0 )); then
+    for mod in "${requested[@]}"; do
+      resolved=$(resolve_module_id "$mod") || return 1
+      load_module "$resolved"
+      if matches_filters "$priv_filter" "$tag_filter"; then
+        selected+=("$resolved")
+      fi
+    done
+  else
+    while IFS= read -r mod; do
+      [[ -n $mod ]] || continue
+      load_module "$mod"
+      if matches_filters "$priv_filter" "$tag_filter"; then
+        selected+=("$mod")
+      fi
+    done < <(discover_all_modules)
+  fi
+  printf '%s\n' "${selected[@]+"${selected[@]}"}"
+}
+
+cmd_list() {
+  local priv_filter=all tag_filter=""
+  while (( $# )); do
+    case "$1" in
+      --user) priv_filter=user ;;
+      --privileged) priv_filter=privileged ;;
+      --all) priv_filter=all ;;
+      --tag) shift; tag_filter=${1:?--tag requires a value} ;;
+      -h|--help) usage; exit 0 ;;
+      *) printf 'Unknown option for list: %s\n' "$1" >&2; exit 1 ;;
+    esac
+    shift
+  done
+
+  printf '%-22s %-11s %-18s %s\n' 'MODULE' 'PRIVILEGE' 'TAGS' 'DESCRIPTION'
+  local mod
+  while IFS= read -r mod; do
+    [[ -n $mod ]] || continue
+    load_module "$mod"
+    if matches_filters "$priv_filter" "$tag_filter"; then
+      printf '%-22s %-11s %-18s %s\n' "$MODULE_ID" "$MODULE_PRIVILEGE" "${MODULE_TAGS:--}" "$MODULE_DESC"
+    fi
+  done < <(discover_all_modules)
+}
+
+cmd_check() {
+  local priv_filter=all tag_filter="" no_fail=0
+  local mods=()
+  CTL_ONLY_ISSUES=0
+  while (( $# )); do
+    case "$1" in
+      --only-issues) CTL_ONLY_ISSUES=1 ;;
+      --no-fail) no_fail=1 ;;
+      --user) priv_filter=user ;;
+      --privileged) priv_filter=privileged ;;
+      --all) priv_filter=all ;;
+      --tag) shift; tag_filter=${1:?--tag requires a value} ;;
+      -h|--help) usage; exit 0 ;;
+      -*) printf 'Unknown option for check: %s\n' "$1" >&2; exit 1 ;;
+      *) mods+=("$1") ;;
+    esac
+    shift
+  done
+
+  local host omarchy_ver=unknown
+  host=$(hostname 2>/dev/null || uname -n)
+  if command -v omarchy >/dev/null 2>&1; then
+    omarchy_ver=$(omarchy version 2>/dev/null | head -n1 || echo unknown)
+  fi
+  printf 'Omarchy drift check: %s (Omarchy %s, repo %s)\n' "$host" "$omarchy_ver" "$REPO_DIR"
+
+  local mod
+  mapfile -t selected < <(select_modules "$priv_filter" "$tag_filter" "${mods[@]+"${mods[@]}"}")
+  for mod in "${selected[@]+"${selected[@]}"}"; do
+    [[ -n $mod ]] || continue
+    load_module "$mod"
+    if is_module_skipped "$mod"; then
+      ctl_report INFO "$MODULE_ID" 'skipped via ~/.config/dotfiles/omarchy-ctl.local.conf'
+      continue
+    fi
+    ctl_reset_module_status
+    mod_check
+  done
+
+  printf '\nSummary: %d ok, %d drift, %d missing, %d info\n' \
+    "$CTL_OK_COUNT" "$CTL_DRIFT_COUNT" "$CTL_MISSING_COUNT" "$CTL_INFO_COUNT"
+
+  if (( ! no_fail && (CTL_DRIFT_COUNT > 0 || CTL_MISSING_COUNT > 0) )); then
+    return 1
+  fi
+}
+
+cmd_plan() {
+  local priv_filter=all tag_filter=""
+  local mods=()
+  while (( $# )); do
+    case "$1" in
+      --user) priv_filter=user ;;
+      --privileged) priv_filter=privileged ;;
+      --all) priv_filter=all ;;
+      --tag) shift; tag_filter=${1:?--tag requires a value} ;;
+      -h|--help) usage; exit 0 ;;
+      -*) printf 'Unknown option for plan: %s\n' "$1" >&2; exit 1 ;;
+      *) mods+=("$1") ;;
+    esac
+    shift
+  done
+
+  local mod
+  mapfile -t selected < <(select_modules "$priv_filter" "$tag_filter" "${mods[@]+"${mods[@]}"}")
+  for mod in "${selected[@]+"${selected[@]}"}"; do
+    [[ -n $mod ]] || continue
+    load_module "$mod"
+    if is_module_skipped "$mod"; then
+      printf '[SKIP  ] %s (skipped via local config)\n' "$MODULE_ID"
+      continue
+    fi
+    CTL_SILENT=1
+    ctl_reset_module_status
+    mod_check
+    CTL_SILENT=0
+    if [[ $CTL_LAST_STATUS == OK ]]; then
+      printf '[OK    ] %s (already configured)\n' "$MODULE_ID"
+    else
+      printf '[PLAN  ] %s (%s): %s\n' "$MODULE_ID" "$MODULE_PRIVILEGE" "$MODULE_DESC"
+      if declare -F mod_plan >/dev/null 2>&1; then
+        mod_plan | sed 's/^/  /'
+      else
+        printf '  Would apply %s\n' "$MODULE_ID"
+      fi
+    fi
+  done
+}
+
+cmd_apply() {
+  local priv_filter="" tag_filter="" no_deps=0
+  local mods=()
+  while (( $# )); do
+    case "$1" in
+      --user) priv_filter=user ;;
+      --privileged) priv_filter=privileged ;;
+      --all) priv_filter=all ;;
+      --tag) shift; tag_filter=${1:?--tag requires a value} ;;
+      --no-deps) no_deps=1 ;;
+      -h|--help) usage; exit 0 ;;
+      -*) printf 'Unknown option for apply: %s\n' "$1" >&2; exit 1 ;;
+      *) mods+=("$1") ;;
+    esac
+    shift
+  done
+
+  if (( ${#mods[@]} == 0 )) && [[ -z $priv_filter && -z $tag_filter ]]; then
+    printf 'Refusing bare apply without scope. Specify module name(s), --user, --privileged, --all, or --tag.\n' >&2
+    exit 1
+  fi
+  [[ -n $priv_filter ]] || priv_filter=all
+
+  local mod dep dep_id
+  mapfile -t selected < <(select_modules "$priv_filter" "$tag_filter" "${mods[@]+"${mods[@]}"}")
+  for mod in "${selected[@]+"${selected[@]}"}"; do
+    [[ -n $mod ]] || continue
+    load_module "$mod"
+    if is_module_skipped "$mod"; then
+      printf '[SKIP  ] %s (skipped via local config)\n' "$MODULE_ID"
+      continue
+    fi
+    if (( ! no_deps )) && [[ -n $MODULE_DEPS ]]; then
+      for dep in $MODULE_DEPS; do
+        dep_id=$(resolve_module_id "$dep")
+        load_module "$dep_id"
+        CTL_SILENT=1
+        ctl_reset_module_status
+        mod_check
+        CTL_SILENT=0
+        if [[ $CTL_LAST_STATUS != OK ]]; then
+          printf 'Prerequisite %s is %s (required by %s). Apply it first or pass --no-deps.\n' \
+            "$dep_id" "$CTL_LAST_STATUS" "$mod" >&2
+          exit 1
+        fi
+      done
+      load_module "$mod"
+    fi
+    CTL_SILENT=1
+    ctl_reset_module_status
+    mod_check
+    CTL_SILENT=0
+    if [[ $CTL_LAST_STATUS == OK ]]; then
+      printf '[OK    ] %s (already configured)\n' "$MODULE_ID"
+      continue
+    fi
+    printf '[APPLY ] %s (%s)\n' "$MODULE_ID" "$MODULE_PRIVILEGE"
+    mod_apply
+  done
+}
+
+cmd_test() {
+  local fast=0
+  local mods=()
+  while (( $# )); do
+    case "$1" in
+      --fast) fast=1 ;;
+      -h|--help) usage; exit 0 ;;
+      -*) printf 'Unknown option for test: %s\n' "$1" >&2; exit 1 ;;
+      *) mods+=("$1") ;;
+    esac
+    shift
+  done
+
+  if (( ${#mods[@]} == 0 )); then
+    if (( fast )); then
+      exec bash "$REPO_DIR/omarchy/tests/run-all.sh" --fast
+    else
+      exec bash "$REPO_DIR/omarchy/tests/run-all.sh"
+    fi
+  fi
+
+  local mod mod_id test_file
+  for mod in "${mods[@]}"; do
+    mod_id=$(resolve_module_id "$mod")
+    test_file="$MODULES_DIR/$mod_id/test.sh"
+    if [[ -r $test_file ]]; then
+      printf '==> Testing %s\n' "$mod_id"
+      bash "$test_file"
+    else
+      printf 'No module test found for %s (%s)\n' "$mod_id" "$test_file" >&2
+      exit 1
+    fi
+  done
+}
+
+select_fleet_hosts() {
+  local hosts_csv=$1 tag_filter=$2
+  local alias_name host_name tags
+  while IFS=$'\t' read -r alias_name host_name tags; do
+    [[ -n $alias_name ]] || continue
+    if [[ -n $hosts_csv ]] && [[ ,$hosts_csv, != *",$alias_name,"* && ,$hosts_csv, != *",$host_name,"* ]]; then
+      continue
+    fi
+    if [[ -n $tag_filter ]] && [[ ,$tags, != *",$tag_filter,"* ]]; then
+      continue
+    fi
+    printf '%s\t%s\t%s\n' "$alias_name" "$host_name" "$tags"
+  done < <(read_fleet_hosts)
+}
+
+run_on_host() {
+  local alias_name=$1 host_name=$2 use_tty=$3 remote_cmd=$4
+  if is_local_fleet_host "$alias_name" "$host_name"; then
+    bash -lc "$remote_cmd"
+  elif (( use_tty )); then
+    ssh -t -o ConnectTimeout=5 "$alias_name" "bash -lc $(printf '%q' "$remote_cmd")"
+  else
+    ssh -o BatchMode=yes -o ConnectTimeout=5 "$alias_name" "bash -lc $(printf '%q' "$remote_cmd")"
+  fi
+}
+
+cmd_fleet() {
+  local sub=${1:-}
+  [[ -n $sub ]] || { usage >&2; exit 1; }
+  shift
+
+  local hosts_csv="" tag_filter="" only_issues=0 no_fail=0 use_tty=0
+  local extra_args=()
+  while (( $# )); do
+    case "$1" in
+      --hosts) shift; hosts_csv=${1:?--hosts requires comma-separated host aliases} ;;
+      --tag) shift; tag_filter=${1:?--tag requires a value} ;;
+      --only-issues) only_issues=1 ;;
+      --no-fail) no_fail=1 ;;
+      --tty) use_tty=1 ;;
+      -h|--help) usage; exit 0 ;;
+      *) extra_args+=("$1") ;;
+    esac
+    shift
+  done
+
+  mapfile -t fleet_rows < <(select_fleet_hosts "$hosts_csv" "$tag_filter")
+  if (( ${#fleet_rows[@]} == 0 )); then
+    printf 'No fleet hosts matched filters.\n' >&2
+    exit 1
+  fi
+
+  case "$sub" in
+    list)
+      printf '%-15s %-22s %s\n' 'ALIAS' 'HOSTNAME' 'TAGS'
+      local row a h t
+      for row in "${fleet_rows[@]}"; do
+        IFS=$'\t' read -r a h t <<< "$row"
+        printf '%-15s %-22s %s\n' "$a" "$h" "${t:--}"
+      done
+      ;;
+
+    sync)
+      local tmp_dir row a h t rc=0
+      tmp_dir=$(mktemp -d)
+      trap 'rm -rf -- "${tmp_dir:-}"; trap - RETURN' RETURN
+      for row in "${fleet_rows[@]}"; do
+        IFS=$'\t' read -r a h t <<< "$row"
+        (
+          set +e
+          out=$(run_on_host "$a" "$h" 0 'set -e; cd "$HOME/dotfiles"; git fetch --prune origin -q; git pull --ff-only origin main -q; printf "%s %s dirty=%s" "$(hostname)" "$(git rev-parse --short HEAD)" "$(git status --porcelain | wc -l)"' 2>&1)
+          st=$?
+          printf '%-14s rc=%d %s\n' "$a" "$st" "$out" > "$tmp_dir/$a.out"
+          printf '%d\n' "$st" > "$tmp_dir/$a.rc"
+        ) &
+      done
+      wait
+      for row in "${fleet_rows[@]}"; do
+        IFS=$'\t' read -r a h t <<< "$row"
+        cat "$tmp_dir/$a.out"
+        [[ $(< "$tmp_dir/$a.rc") == 0 ]] || rc=1
+      done
+      return "$rc"
+      ;;
+
+    check|plan)
+      local remote_sub=$sub
+      local cmd_parts=('cd "$HOME/dotfiles" && bash bin/omarchy-ctl' "$remote_sub")
+      if [[ $sub == check ]]; then
+        (( only_issues )) && cmd_parts+=('--only-issues')
+        cmd_parts+=('--no-fail')
+      fi
+      local arg
+      for arg in "${extra_args[@]+"${extra_args[@]}"}"; do
+        cmd_parts+=("$(printf '%q' "$arg")")
+      done
+      local remote_cmd="${cmd_parts[*]}"
+      local tmp_dir row a h t rc=0
+      tmp_dir=$(mktemp -d)
+      trap 'rm -rf -- "${tmp_dir:-}"; trap - RETURN' RETURN
+      for row in "${fleet_rows[@]}"; do
+        IFS=$'\t' read -r a h t <<< "$row"
+        (
+          set +e
+          run_on_host "$a" "$h" 0 "$remote_cmd" > "$tmp_dir/$a.out" 2>&1
+          printf '%d\n' "$?" > "$tmp_dir/$a.rc"
+        ) &
+      done
+      wait
+      for row in "${fleet_rows[@]}"; do
+        IFS=$'\t' read -r a h t <<< "$row"
+        printf '=== %s (%s) ===\n' "$a" "$h"
+        cat "$tmp_dir/$a.out"
+        [[ $(< "$tmp_dir/$a.rc") == 0 ]] || rc=1
+      done
+      (( no_fail )) && return 0
+      return "$rc"
+      ;;
+
+    apply)
+      if (( ${#extra_args[@]} == 0 )); then
+        printf 'Specify at least one module name (or --user) for fleet apply.\n' >&2
+        exit 1
+      fi
+      # Check if a single named module provides a coordinated fleet_apply hook.
+      if (( ${#extra_args[@]} == 1 )) && [[ ${extra_args[0]} != -* ]]; then
+        local mod_id
+        mod_id=$(resolve_module_id "${extra_args[0]}")
+        load_module "$mod_id"
+        if declare -F mod_fleet_apply >/dev/null 2>&1; then
+          mod_fleet_apply "${fleet_rows[@]}"
+          return $?
+        fi
+      fi
+      # Guard against running privileged/interactive modules over batch SSH without --tty.
+      local arg mod_id needs_tty=0
+      for arg in "${extra_args[@]}"; do
+        [[ $arg == -* ]] && continue
+        mod_id=$(resolve_module_id "$arg")
+        load_module "$mod_id"
+        if [[ $MODULE_PRIVILEGE != user ]]; then
+          needs_tty=1
+        fi
+      done
+      if (( needs_tty && ! use_tty )); then
+        printf 'One or more selected modules require sudo or interactive prompts.\n' >&2
+        printf 'Re-run with --tty to step through hosts interactively via ssh -t.\n' >&2
+        exit 1
+      fi
+
+      local cmd_parts=('cd "$HOME/dotfiles" && bash bin/omarchy-ctl apply')
+      for arg in "${extra_args[@]}"; do
+        cmd_parts+=("$(printf '%q' "$arg")")
+      done
+      local remote_cmd="${cmd_parts[*]}"
+      local row a h t rc=0
+      if (( use_tty )); then
+        for row in "${fleet_rows[@]}"; do
+          IFS=$'\t' read -r a h t <<< "$row"
+          printf '=== %s (%s) ===\n' "$a" "$h"
+          run_on_host "$a" "$h" 1 "$remote_cmd" || rc=1
+        done
+      else
+        local tmp_dir
+        tmp_dir=$(mktemp -d)
+        trap 'rm -rf -- "${tmp_dir:-}"; trap - RETURN' RETURN
+        for row in "${fleet_rows[@]}"; do
+          IFS=$'\t' read -r a h t <<< "$row"
+          (
+            set +e
+            run_on_host "$a" "$h" 0 "$remote_cmd" > "$tmp_dir/$a.out" 2>&1
+            printf '%d\n' "$?" > "$tmp_dir/$a.rc"
+          ) &
+        done
+        wait
+        for row in "${fleet_rows[@]}"; do
+          IFS=$'\t' read -r a h t <<< "$row"
+          printf '=== %s (%s) ===\n' "$a" "$h"
+          cat "$tmp_dir/$a.out"
+          [[ $(< "$tmp_dir/$a.rc") == 0 ]] || rc=1
+        done
+      fi
+      return "$rc"
+      ;;
+
+    *)
+      printf 'Unknown fleet subcommand: %s\n' "$sub" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+}
+
+cmd=${1:-}
+case "$cmd" in
+  list|check|plan|apply|test|fleet)
+    shift
+    "cmd_$cmd" "$@"
+    ;;
+  -h|--help|'')
+    usage
+    [[ -n $cmd ]] && exit 0 || exit 1
+    ;;
+  *)
+    printf 'Unknown command: %s\n' "$cmd" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

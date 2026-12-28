@@ -1,0 +1,13 @@
+# Core shell, terminal, and multiplexer packages expected on every Omarchy PC.
+ghostty
+zsh
+zsh-autosuggestions
+zsh-syntax-highlighting
+zsh-history-substring-search
+fzf
+zoxide
+starship
+eza
+bat
+ripgrep
+zellij

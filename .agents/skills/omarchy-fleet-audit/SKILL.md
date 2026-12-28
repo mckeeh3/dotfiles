@@ -2,54 +2,69 @@
 name: omarchy-fleet-audit
 description: >-
   Use when syncing main, auditing configuration drift, comparing Omarchy versions
-  or plugins, or applying repeatable fixes across multiple linked Omarchy PCs.
+  or plugins, or rolling out a single incremental module across the Omarchy PC fleet.
 ---
 
-# Omarchy Fleet Audit and Sync
+# Omarchy Fleet Audit and Incremental Rollout
 
-Keep all Omarchy PCs on the home LAN synced to `main` and consistent with the
-repository baseline.
+Keep all Omarchy PCs listed in `omarchy/fleet.conf` synced to `main` and roll
+out individual modules cleanly across the fleet via `bin/omarchy-ctl fleet`.
 
-## Discovering the Fleet
+## Fleet Inventory
 
-- In T3 Code, call `t3_environment_links` to list linked remote machines and check
-  reachability, and `t3_project_list` (per `environmentId`) to confirm each
-  machine's local `dotfiles` project ID (`/home/hxmc/dotfiles`).
-- The static LAN host inventory also lives in `ssh2.config` at the repo root.
+- Primary Omarchy fleet list: `omarchy/fleet.conf` (`alias hostname tags`).
+- T3 Code linked environments (`t3_environment_links`) also map to these PCs when
+  interactive agent orchestration is needed.
+- General SSH menu (including non-Omarchy Macs and Wi-Fi IPs): `ssh2.config`.
 
 ## Standard Fleet Sync and Drift Audit (Read-Only)
 
-1. Verify local `main` is clean and pushed to `origin/main` first if you want
-   remotes to run the latest `omarchy/check.sh`.
-2. Run locally:
+1. Push local `main` to `origin/main` first if rolling out a newly added module or check.
+2. Sync `main` across all fleet PCs (fast-forward only; never discards local edits):
    ```bash
-   git fetch --prune origin && git status -sb
-   bash omarchy/check.sh --no-fail
+   ./bin/omarchy-ctl fleet sync
    ```
-3. In parallel across all reachable linked environments (using `delegate_task`
-   with `isolation: "shared"` targeting each environment's `dotfiles` project):
-   - Fast-forward `main` safely: `git fetch --prune origin && git pull --ff-only origin main`.
-     Never discard, reset, or force-overwrite uncommitted local work. If `main`
-     cannot fast-forward, leave it untouched and report why.
-   - Run `bash omarchy/check.sh --no-fail` (strictly read-only; no installs or config edits).
-   - Return: HEAD short SHA, `omarchy/check.sh` header (hostname + Omarchy version),
-     all `[DRIFT  ]`, `[MISSING]`, and `[INFO   ]` lines, and the `Summary:` line.
-4. Present a fleet matrix comparing every PC side by side, clearly separating:
+3. Run read-only drift checks across the entire fleet (or for a single module):
+   ```bash
+   ./bin/omarchy-ctl fleet check --only-issues --no-fail
+   ./bin/omarchy-ctl fleet check 18-megasync
+   ```
+4. Present a fleet matrix separating:
    - **Fleet-wide gaps** (items missing on most/all PCs after a new baseline addition)
    - **Machine-specific drift** (conflicting files, missing theme palettes, extra
      hardware/display plugins, or older Omarchy versions)
 
-## Safe Fleet Remediation Rules
+## Rolling Out One Incremental Feature Across the Fleet
 
-- Never remove extra third-party plugins (reported as `[INFO   ] plugins.extra`,
-  for example display helpers on multi-monitor PCs) or hardware-specific monitor
-  scaling unless explicitly asked.
-- Separate **user-level non-sudo fixes** (`skills/setup.sh`, `megasync/setup.sh`,
-  `themes/stellar/setup.sh`, `zsh/panes-setup.sh`, `syncthing/setup.sh`,
-  `pi install`) from **privileged/interactive fixes** (`packages/setup.sh`,
-  `mdns/setup.sh`, `ufw`, `omarchy-setup-security-sudoless-docker`).
+1. Test and verify the module locally first:
+   ```bash
+   ./bin/omarchy-ctl test <module>
+   ./bin/omarchy-ctl plan <module>
+   ./bin/omarchy-ctl apply <module>
+   ```
+2. Commit, push `main`, and sync the fleet (`./bin/omarchy-ctl fleet sync`).
+3. Preview across all PCs:
+   ```bash
+   ./bin/omarchy-ctl fleet plan <module>
+   ```
+4. Apply across all PCs (or a subset via `--hosts h1,h2` or `--tag desktop`):
+   - **Non-sudo `user` modules** run in parallel over passwordless SSH:
+     ```bash
+     ./bin/omarchy-ctl fleet apply <module>
+     ```
+   - **Multi-host modules** like `19-ssh-mesh` run their coordinated `mod_fleet_apply`
+     hook automatically (`./bin/omarchy-ctl fleet apply ssh-mesh`).
+   - **Privileged / interactive modules** (`sudo` / `interactive`) require explicit
+     consent and `--tty` (runs serially with `ssh -t` for password/trust prompts):
+     ```bash
+     ./bin/omarchy-ctl fleet apply <module> --tty
+     ```
+5. Re-run `./bin/omarchy-ctl fleet check <module> --no-fail` to confirm `0 drift`.
+
+## Safe Fleet Rules
+
+- Never remove extra third-party plugins (`[INFO   ] plugins.extra`) or
+  hardware-specific monitor scaling unless explicitly asked.
 - When resolving a conflicting file or directory (such as a duplicate skill folder),
   move the backup **outside** any directory that tools auto-scan (for example,
   back up `~/.pi/agent/skills/unslop` to `~/.pi/agent/unslop.bak.<id>/`).
-- Always re-run `bash omarchy/check.sh --only-issues --no-fail` on each touched
-  machine to confirm `0 drift` and report exact before/after counts.

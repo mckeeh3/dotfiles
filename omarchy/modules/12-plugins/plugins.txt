@@ -1,0 +1,9 @@
+# Baseline Omarchy community plugins.
+# Format: <plugin-id> <git-url> [bar-position]
+omaplug                           https://github.com/fross100/omaplug.git
+io.github.twiking.omasettings     https://github.com/twiking/omasettings.git
+io.github.twiking.omacontrol      https://github.com/twiking/omacontrol.git
+stappmus.activity-monitor         https://github.com/stappmus/omarchy-activity-monitor.git
+tyrsolution.app-launcher          https://github.com/Tyrsolution/omarchy-app-launcher.git
+expose.window-overview            https://github.com/kristofferR/omarchy-expose.git
+io.github.erikburdett.cursorforge https://github.com/ErikBurdett/omcursor-forge.git right

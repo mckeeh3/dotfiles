@@ -1,40 +1,66 @@
 
-# Dotfiles (Omarchy PC Setup + Legacy Arch/macOS Configs)
+# Dotfiles (Omarchy Fleet Control + Legacy Configs)
 
-The primary focus of this repository is setting up new **Omarchy** PCs on this
-home LAN and keeping their configuration consistent. See the full runbook in
-[omarchy/SETUP.md](omarchy/SETUP.md).
+This repository has two primary goals:
 
-## Omarchy quick start & drift check
+1. **New Omarchy PC bootstrap:** apply the full fleet baseline in dependency order.
+2. **Incremental fleet rollout:** add or update a single independent module and roll it out across all Omarchy PCs listed in [omarchy/fleet.conf](omarchy/fleet.conf).
 
-Check what is missing or drifted on any Omarchy PC (read-only):
+Everything is driven through one CLI: **[bin/omarchy-ctl](bin/omarchy-ctl)** over 22 self-contained modules in `omarchy/modules/`. See [omarchy/SETUP.md](omarchy/SETUP.md) for detailed rationale, manual notes, and security guidance.
+
+## Quick start (`bin/omarchy-ctl`)
+
+### New PC setup
 
 ```bash
-bash omarchy/check.sh
-bash omarchy/check.sh --only-issues
+# List all 22 independent modules (user, sudo, interactive)
+./bin/omarchy-ctl list
+
+# Read-only drift audit on this PC (also wrapped by: bash omarchy/check.sh)
+./bin/omarchy-ctl check
+./bin/omarchy-ctl check --only-issues
+
+# Preview and apply all safe non-sudo user modules in order
+./bin/omarchy-ctl plan --user
+./bin/omarchy-ctl apply --user
+
+# Explicitly apply privileged/interactive modules (packages, plugins, mdns, ufw, docker)
+./bin/omarchy-ctl plan --privileged
+./bin/omarchy-ctl apply --privileged
 ```
 
-Core repeatable installers (preview by default unless `--apply` / `--replace-*` is passed):
+### Incremental single-module rollout across the fleet
 
-| Area | Command | Guide |
-| --- | --- | --- |
-| Bash fallback, Starship prompt & `ssh2` | `bash omarchy-setup.sh --replace-bashrc --replace-starship` | [omarchy/README.md](omarchy/README.md) |
-| Zsh in Ghostty | `bash omarchy-zsh-setup.sh --replace-zshrc --ghostty` | [omarchy/zsh/README.md](omarchy/zsh/README.md) |
-| Zellij & Herdr Zsh pane shells | `bash omarchy/zsh/panes-setup.sh --apply` | [omarchy/SETUP.md](omarchy/SETUP.md#7-zellij-with-zsh-as-the-default-pane-shell) |
-| Shared repo & AUR apps | `bash omarchy/packages/setup.sh --apply` | [omarchy/packages/README.md](omarchy/packages/README.md) |
-| Shared agent skills (Pi, Codex, Claude, Gemini) | `bash omarchy/skills/setup.sh --apply` | [omarchy/skills/README.md](omarchy/skills/README.md) |
-| Stellar theme selection contrast | `bash omarchy/themes/stellar/setup.sh --apply` | [omarchy/themes/stellar/README.md](omarchy/themes/stellar/README.md) |
-| MEGAsync tray-wait drop-in | `bash omarchy/megasync/setup.sh --apply` | [omarchy/SETUP.md](omarchy/SETUP.md#16a-megasync) |
-| Syncthing user service | `bash omarchy/syncthing/setup.sh --apply` | [omarchy/SETUP.md](omarchy/SETUP.md#16-syncthing) |
-| LAN SSH + Avahi mDNS advertising | `bash omarchy/mdns/setup.sh --apply` | [omarchy/mdns/README.md](omarchy/mdns/README.md) |
-| Java & Maven via SDKMAN! | `bash omarchy/java/setup.sh` | [omarchy/java/README.md](omarchy/java/README.md) |
-
-Run all offline syntax, installer, drift-check, `ssh2`, and PTY shell tests:
+Each module can be checked, planned, tested, and applied independently by full name (`18-megasync`) or short name (`megasync`):
 
 ```bash
-bash omarchy/tests/run-all.sh
-# Skip slow PTY interactive tests:
-bash omarchy/tests/run-all.sh --fast
+# Test and apply one module locally
+./bin/omarchy-ctl test megasync
+./bin/omarchy-ctl plan megasync
+./bin/omarchy-ctl apply megasync
+
+# Sync main across all 6 Omarchy PCs, audit one module, then roll it out in parallel
+./bin/omarchy-ctl fleet sync
+./bin/omarchy-ctl fleet check megasync
+./bin/omarchy-ctl fleet apply megasync
+
+# Target specific PCs, or step through sudo/interactive modules with a TTY
+./bin/omarchy-ctl fleet apply theme-stellar --hosts linux-right,linux-test
+./bin/omarchy-ctl fleet apply shared-apps --tty
+
+# Re-sync passwordless SSH mesh across all PCs in omarchy/fleet.conf (e.g. when adding a new PC)
+./bin/omarchy-ctl fleet apply ssh-mesh
+```
+
+Per-PC opt-outs stay outside Git in `~/.config/dotfiles/omarchy-ctl.local.conf`
+(for example `SKIP_MODULES=(hypr-autostart)`).
+
+### Validation
+
+```bash
+bash omarchy/tests/run-all.sh        # Full offline suite + PTY shell tests
+bash omarchy/tests/run-all.sh --fast # Skip slow PTY interactive tests
+./bin/omarchy-ctl test ssh-mesh      # Run one module's colocated test
 ```
 
 ## AI agent instructions and project skills
@@ -48,16 +74,13 @@ Antigravity from a single source of truth:
   skills (`omarchy-setup-pc`, `omarchy-fleet-audit`, `omarchy-add-config`,
   `ssh2-lan-networking`) for operating and maintaining this dotfiles repo.
 - `omarchy/skills/`: global user skills (such as `unslop`) installed across all
-  projects via `bash omarchy/skills/setup.sh --apply`.
-
-Do not use `arch-linux-setup.sh` on Omarchy; it deploys the legacy Arch Zsh and
-application configs. Local overrides and installer backups stay outside Git.
+  projects via `./bin/omarchy-ctl apply skills`.
 
 ## Legacy platform configs
 
-Older standalone configs remain in `arch-linux/`, `mac/`, and `src/` for
-non-Omarchy machines and reference (`arch-linux-setup.sh`, `mac-setup.sh`,
-`src/tmux/`, `src/lvim/`, `src/neovim/scripts/`).
+Older standalone Arch Linux and macOS configs have been moved under `legacy/`
+(`legacy/arch-linux/`, `legacy/mac/`, `legacy/src/`, `legacy/arch-linux-setup.sh`,
+`legacy/mac-setup.sh`). Do not run `legacy/arch-linux-setup.sh` on Omarchy.
 
 ## SSH target picker
 
