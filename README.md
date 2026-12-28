@@ -48,8 +48,12 @@ Each module can be checked, planned, tested, and applied independently by full n
 ./bin/omarchy-ctl fleet apply theme-stellar --hosts linux-right,linux-test
 ./bin/omarchy-ctl fleet apply shared-apps --tty
 
-# Re-sync passwordless SSH mesh across all PCs in omarchy/fleet.conf (e.g. when adding a new PC)
-./bin/omarchy-ctl fleet apply ssh-mesh
+# Re-sync passwordless SSH mesh across all 9 LAN PCs (8 Omarchy PCs + macOS mac-2022):
+./bin/ssh-mesh-setup --preview                   # Check reachability & which PCs need 1-time bootstrap
+./bin/ssh-mesh-setup --sync-config               # Enroll & verify 9x9 mesh (works from Linux or macOS)
+./bin/ssh-mesh-setup --sync-config --user mac-2022=<mac-user>  # If macOS username differs
+ssh2 --setup-mesh --preview --discover           # Also run mDNS / --scan LAN discovery
+./bin/omarchy-ctl fleet apply ssh-mesh           # Same 9-PC mesh setup via omarchy-ctl
 ```
 
 Per-PC opt-outs stay outside Git in `~/.config/dotfiles/omarchy-ctl.local.conf`

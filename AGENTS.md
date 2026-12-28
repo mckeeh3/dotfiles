@@ -9,7 +9,9 @@ This repository's primary focus is configuring new Omarchy Linux PCs and
 rolling out incremental features consistently across the home-LAN Omarchy fleet.
 
 - `bin/omarchy-ctl`: single unified CLI for module listing, drift checking (`check`), previews (`plan`), idempotent local applies (`apply`), tests (`test`), and parallel fleet sync/check/apply (`fleet`)
-- `omarchy/fleet.conf`: active Omarchy PC fleet inventory (`linux-left`, `linux-center`, `linux-right`, `linux-test`, `linux-tv`, `mac-2019`)
+- `bin/ssh-mesh-setup`: portable Bash 3.2+ / POSIX script (also invoked via `ssh2 --setup-mesh` and `omarchy-ctl fleet apply ssh-mesh`) for all-to-all passwordless SSH across all 9 LAN PCs (8 Omarchy PCs + macOS `mac-2022`)
+- `omarchy/fleet.conf`: active Omarchy PC fleet inventory (`linux-left`, `linux-center`, `linux-right`, `linux-test`, `linux-tv`, `mac-2019`, `imac-2019`, `mac-2016`)
+- `omarchy/modules/19-ssh-mesh/hosts.conf`: full 9-PC SSH mesh inventory (8 Omarchy PCs + macOS `mac-2022`)
 - `omarchy/lib/common.sh`: shared helpers for modules (status reporting, backups, symlink refusal, local skip overrides)
 - `omarchy/modules/<nn>-<name>/`: 22 self-contained, independently runnable modules (`module.sh`, optional data files like `plugins.txt`/`packages.txt`, and colocated `test.sh`)
 - `omarchy/`: Omarchy runbook (`SETUP.md`), backwards-compatible drift wrapper (`check.sh`), live-sourced shell profiles (`bash/`, `zsh/`, `ghostty-zsh.conf`, `starship-prompts/`), shared packages (`packages/`), global user skills (`skills/`), Java/SDKMAN, mDNS, MEGAsync, Syncthing, Stellar theme contrast, and automated tests (`tests/run-all.sh`)

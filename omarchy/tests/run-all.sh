@@ -23,6 +23,7 @@ cd "$repo"
 echo '==> Syntax checks (bash)'
 bash_scripts=(
   bin/omarchy-ctl
+  bin/ssh-mesh-setup
   omarchy-setup.sh
   omarchy-zsh-setup.sh
   omarchy/check.sh

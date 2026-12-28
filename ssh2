@@ -12,12 +12,13 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
 CONFIG_FILE="$SCRIPT_DIR/ssh2.config"
 
 usage() {
-  printf 'Usage: ssh2 [--no-mdns | --scan [IPv4-subnet/CIDR] | --sync-ssh-config]\n\n'
+  printf 'Usage: ssh2 [--no-mdns | --scan [IPv4-subnet/CIDR] | --sync-ssh-config | --setup-mesh [opts...]]\n\n'
   printf 'Without arguments, merge ssh2.config with mDNS SSH discoveries (5-second wait budget, capped results).\n'
   printf 'With --no-mdns, use only ssh2.config. Discoveries are never saved.\n'
   printf 'With --scan, discover open SSH ports (TCP 22); default: 192.168.7.0/24.\n'
   printf 'Scan results are temporary. Only scan networks you have permission to scan.\n'
   printf 'With --sync-ssh-config, install manual labels as SSH Host aliases in ~/.ssh/config.\n'
+  printf 'With --setup-mesh, run bin/ssh-mesh-setup to configure all-to-all passwordless SSH across all LAN PCs.\n'
 }
 
 scan=false
@@ -38,6 +39,14 @@ case "${1:-}" in
     [[ $# -eq 1 ]] || { usage >&2; exit 1; }
     sync_ssh_config=true
     mdns=false
+    ;;
+  --setup-mesh)
+    shift
+    if [[ ! -x "$SCRIPT_DIR/bin/ssh-mesh-setup" ]]; then
+      echo 'SSH mesh helper missing; keep ssh2 with its bin/ssh-mesh-setup script.' >&2
+      exit 1
+    fi
+    exec bash "$SCRIPT_DIR/bin/ssh-mesh-setup" "$@"
     ;;
   -h|--help)
     usage

@@ -30,7 +30,10 @@ mod_check() {
 
 mod_plan() {
   printf 'Would ensure passwordless ~/.ssh/id_ed25519 exists locally and add its public key to ~/.ssh/authorized_keys\n'
-  printf 'For all-to-all fleet sync across omarchy/fleet.conf, run: bin/omarchy-ctl fleet apply ssh-mesh\n'
+  printf 'For all-to-all 9-PC mesh setup (8 Omarchy PCs + mac-2022), run:\n'
+  printf '  ./bin/ssh-mesh-setup --preview\n'
+  printf '  ./bin/ssh-mesh-setup --sync-config\n'
+  printf '  (or: ssh2 --setup-mesh --sync-config / bin/omarchy-ctl fleet apply ssh-mesh)\n'
 }
 
 _ssh_merge_authorized_keys() {
@@ -79,70 +82,21 @@ mod_apply() {
 }
 
 # Coordinated fleet action: invoked by `bin/omarchy-ctl fleet apply ssh-mesh`.
-# Never moves private keys across machines; generates locally and distributes public keys only.
+# Delegates to the portable Bash 3.2+ `bin/ssh-mesh-setup` tool (covers all 9 PCs
+# including imac-2019, mac-2016, and macOS mac-2022).
 mod_fleet_apply() {
   local fleet_rows=("$@")
-  local aliases=() hosts=() pubkeys=()
-  local row a h t pub
-
-  printf '==> Step 1: Ensure passwordless id_ed25519 and collect public keys\n'
-  for row in "${fleet_rows[@]}"; do
-    IFS=$'\t' read -r a h t <<< "$row"
-    aliases+=("$a")
-    hosts+=("$h")
-    pub=$(run_on_host "$a" "$h" 0 'set -e; mkdir -p -m 700 "$HOME/.ssh"; [ -f "$HOME/.ssh/id_ed25519" ] || ssh-keygen -t ed25519 -N "" -C "$(id -un)@$(hostname)" -f "$HOME/.ssh/id_ed25519" >/dev/null; cat "$HOME/.ssh/id_ed25519.pub"')
-    printf '  %-14s %s\n' "$a" "$(awk '{print $1, substr($2,1,16)"...", $3}' <<<"$pub")"
-    pubkeys+=("$pub")
-  done
-
-  printf '==> Step 2: Distribute %d public keys to all fleet hosts\n' "${#pubkeys[@]}"
-  local payload="" k
-  for k in "${pubkeys[@]}"; do
-    payload+="$k"$'\n'
-  done
-  local i remote_merge
-  remote_merge=$(cat <<'REMOTE_PY'
-python3 - <<'PY'
-import os, pathlib, sys
-ssh_dir = pathlib.Path.home() / ".ssh"
-ssh_dir.mkdir(mode=0o700, exist_ok=True)
-os.chmod(ssh_dir, 0o700)
-auth = ssh_dir / "authorized_keys"
-existing = auth.read_text(encoding="utf-8").splitlines() if auth.exists() else []
-seen = {(l.split()[0], l.split()[1]) for l in existing if len(l.split()) >= 2 and not l.lstrip().startswith("#")}
-added = 0
-out = list(existing)
-for raw in sys.stdin.read().splitlines():
-    parts = raw.strip().split()
-    if len(parts) >= 2 and (parts[0], parts[1]) not in seen:
-        out.append(raw.strip())
-        seen.add((parts[0], parts[1]))
-        added += 1
-auth.write_text("\n".join(out) + ("\n" if out else ""), encoding="utf-8")
-os.chmod(auth, 0o600)
-print(f"added={added} total={len(out)}")
-PY
-REMOTE_PY
-)
-  for i in "${!aliases[@]}"; do
-    a=${aliases[i]}
-    h=${hosts[i]}
-    if is_local_fleet_host "$a" "$h"; then
-      out=$(printf '%s' "$payload" | bash -c "$remote_merge")
-    else
-      out=$(printf '%s' "$payload" | ssh -o BatchMode=yes -o ConnectTimeout=5 "$a" "$remote_merge")
-    fi
-    printf '  %-14s %s\n' "$a" "$out"
-  done
-
-  printf '==> Step 3: Verify %dx%d passwordless SSH mesh\n' "${#aliases[@]}" "${#aliases[@]}"
-  local targets_str="${aliases[*]}" rc=0
-  for i in "${!aliases[@]}"; do
-    a=${aliases[i]}
-    h=${hosts[i]}
-    out=$(run_on_host "$a" "$h" 0 "ok=0; fail=0; for t in $targets_str; do if ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \"\$t\" hostname >/dev/null 2>&1; then ok=\$((ok+1)); else fail=\$((fail+1)); echo \"FAIL:\$t\"; fi; done; echo \"OK=\$ok FAIL=\$fail\"")
-    printf '  %-14s %s\n' "$a" "$(tr '\n' ' ' <<<"$out")"
-    grep -q 'FAIL=0' <<<"$out" || rc=1
-  done
-  return "$rc"
+  # If user filtered hosts via --hosts/--tag, pass them through; otherwise sync all 9 mesh PCs.
+  local total_fleet
+  total_fleet=$(read_fleet_hosts | wc -l)
+  if (( ${#fleet_rows[@]} < total_fleet )); then
+    local csv="" row a h t
+    for row in "${fleet_rows[@]}"; do
+      IFS=$'\t' read -r a h t <<< "$row"
+      csv="${csv:+${csv},}${a}"
+    done
+    bash "$REPO_DIR/bin/ssh-mesh-setup" --hosts "$csv" --sync-config
+  else
+    bash "$REPO_DIR/bin/ssh-mesh-setup" --sync-config
+  fi
 }

@@ -1,0 +1,585 @@
+#!/usr/bin/env bash
+# Portable all-to-all passwordless SSH mesh setup for Linux (Omarchy) and macOS (Bash 3.2+).
+# Never copies or prints private keys: generates unique Ed25519 keys locally on each PC
+# and distributes only public keys to ~/.ssh/authorized_keys across all mesh PCs.
+set -euo pipefail
+
+SCRIPT_PATH=${BASH_SOURCE[0]}
+while [[ -L $SCRIPT_PATH ]]; do
+  SCRIPT_DIR=$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
+  SCRIPT_PATH=$(readlink -- "$SCRIPT_PATH")
+  [[ $SCRIPT_PATH == /* ]] || SCRIPT_PATH="$SCRIPT_DIR/$SCRIPT_PATH"
+done
+REPO_DIR=$(cd -- "$(dirname -- "$SCRIPT_PATH")/.." && pwd)
+HOSTS_FILE="${SSH_MESH_HOSTS_FILE:-$REPO_DIR/omarchy/modules/19-ssh-mesh/hosts.conf}"
+SSH2_CONFIG="${SSH_MESH_SSH2_CONFIG:-$REPO_DIR/ssh2.config}"
+
+usage() {
+  cat <<'EOF'
+Usage: bin/ssh-mesh-setup [options]
+   or: ssh2 --setup-mesh [options]
+
+Set up and verify all-to-all passwordless SSH across all 9 PCs listed in
+omarchy/modules/19-ssh-mesh/hosts.conf (8 Omarchy PCs + macOS mac-2022).
+Works from ANY of the 9 PCs (Linux or macOS).
+
+Options:
+  --preview, --dry-run   Check reachability and auth status without making changes.
+  --hosts h1,h2,...      Limit operation to specific host aliases/IPs.
+  --user alias=name      Use a specific SSH username for a host (repeatable,
+                         e.g. --user mac-2022=hugh). Saved in ~/.ssh/config if --sync-config.
+  --sync-config          Sync ssh2.config Host aliases (and --user overrides) into
+                         ~/.ssh/config on all reachable mesh hosts.
+  --discover             Also run mDNS (_ssh._tcp) discovery to inspect live LAN hosts.
+  --scan [CIDR]          Also scan IPv4 subnet (default 192.168.7.0/24) for TCP 22 via nmap.
+  --batch                Non-interactive mode (never prompt for passwords).
+  --no-verify            Skip the final N x N verification pass.
+  -h, --help             Show this help.
+
+Examples:
+  # Preview which of the 9 PCs already work vs. need one-time password bootstrap:
+  ./bin/ssh-mesh-setup --preview
+
+  # Enroll all 9 PCs (prompts once per unbootstrapped PC) and sync ~/.ssh/config aliases:
+  ./bin/ssh-mesh-setup --sync-config
+  ./bin/ssh-mesh-setup --sync-config --user mac-2022=hugh
+
+  # Discover live SSH hosts on the LAN first:
+  ./bin/ssh-mesh-setup --preview --discover
+  ./bin/ssh-mesh-setup --preview --scan 192.168.7.0/24
+EOF
+}
+
+preview=0
+sync_config=0
+do_discover=0
+do_scan=0
+scan_subnet="192.168.7.0/24"
+batch=0
+do_verify=1
+hosts_csv=""
+user_overrides=()
+
+while (( $# )); do
+  case "$1" in
+    --preview|--dry-run) preview=1 ;;
+    --sync-config) sync_config=1 ;;
+    --discover) do_discover=1 ;;
+    --scan)
+      do_scan=1
+      if (( $# >= 2 )) && [[ $2 != -* ]]; then
+        scan_subnet=$2
+        shift
+      fi
+      ;;
+    --batch) batch=1 ;;
+    --no-verify) do_verify=0 ;;
+    --hosts)
+      (( $# >= 2 )) || { printf '--hosts requires comma-separated host names\n' >&2; exit 1; }
+      hosts_csv=$2
+      shift
+      ;;
+    --user)
+      (( $# >= 2 )) || { printf '--user requires alias=username\n' >&2; exit 1; }
+      case "$2" in
+        *=*) user_overrides+=("$2") ;;
+        *) printf 'Invalid --user value (expected alias=username): %s\n' "$2" >&2; exit 1 ;;
+      esac
+      shift
+      ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 1 ;;
+  esac
+  shift
+done
+
+lower() {
+  printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'
+}
+
+LOCAL_HOST_FULL=$(hostname 2>/dev/null || uname -n)
+LOCAL_HOST_SHORT=${LOCAL_HOST_FULL%%.*}
+LOCAL_HOST_FULL_LC=$(lower "$LOCAL_HOST_FULL")
+LOCAL_HOST_SHORT_LC=$(lower "$LOCAL_HOST_SHORT")
+LOCAL_USER=$(id -un)
+
+is_local_host() {
+  local a_lc h_lc hs_lc
+  a_lc=$(lower "$1")
+  h_lc=$(lower "$2")
+  hs_lc=$(lower "${2%%.*}")
+  [[ $a_lc == "$LOCAL_HOST_SHORT_LC" || $a_lc == "$LOCAL_HOST_FULL_LC" ||
+     $h_lc == "$LOCAL_HOST_FULL_LC" || $hs_lc == "$LOCAL_HOST_SHORT_LC" ]]
+}
+
+lookup_user_override() {
+  local want=$1 pair k v
+  for pair in "${user_overrides[@]+"${user_overrides[@]}"}"; do
+    k=${pair%%=*}
+    v=${pair#*=}
+    if [[ $k == "$want" ]]; then
+      printf '%s' "$v"
+      return 0
+    fi
+  done
+  return 1
+}
+
+lookup_ssh2_ip() {
+  local want=$1 line lbl addr _
+  [[ -r $SSH2_CONFIG ]] || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%%#*}
+    read -r lbl addr _ <<< "$line"
+    [[ -n ${lbl:-} && -n ${addr:-} ]] || continue
+    if [[ $lbl == "$want" ]]; then
+      printf '%s' "$addr"
+      return 0
+    fi
+  done < "$SSH2_CONFIG"
+  return 1
+}
+
+ssh_config_has_host() {
+  local want_lc cfg="$HOME/.ssh/config"
+  [[ -f $cfg ]] || return 1
+  want_lc=$(lower "$1")
+  awk -v target="$want_lc" '
+    {
+      line = $0
+      sub(/^[[:space:]]*/, "", line)
+      if (line ~ /^#/ || line == "") next
+      n = split(line, p, /[[:space:]=]+/)
+      if (tolower(p[1]) == "host") {
+        for (i = 2; i <= n; i++) {
+          h = p[i]; gsub(/^"|"$/, "", h)
+          if (tolower(h) == target) { found = 1; exit 0 }
+        }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$cfg"
+}
+
+ssh_config_user_for_host() {
+  local alias_name=$1
+  if command -v ssh >/dev/null 2>&1; then
+    ssh -G "$alias_name" 2>/dev/null | awk '$1 == "user" { print $2; exit }'
+  fi
+}
+
+# Pure POSIX sh/awk snippet that runs on BOTH Omarchy Linux and macOS (no Python required).
+REMOTE_ENSURE_KEY_SH='set -e
+umask 077
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+if [ ! -f "$HOME/.ssh/id_ed25519" ]; then
+  ssh-keygen -q -t ed25519 -N "" -C "$(id -un)@$(hostname -s 2>/dev/null || hostname)" -f "$HOME/.ssh/id_ed25519"
+fi
+printf "%s\t%s\n" "$(id -un)" "$(cat "$HOME/.ssh/id_ed25519.pub")"'
+
+REMOTE_MERGE_KEYS_SH='set -e
+umask 077
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+auth="$HOME/.ssh/authorized_keys"
+tmp="$HOME/.ssh/.authorized_keys.mesh.$$"
+trap "rm -f \"$tmp\"" EXIT
+[ -f "$auth" ] || : > "$auth"
+awk '\''
+  NR == FNR {
+    if ($0 !~ /^[[:space:]]*#/ && NF >= 2) {
+      seen[$1 " " $2] = 1
+    }
+    print
+    next
+  }
+  {
+    if ($0 !~ /^[[:space:]]*#/ && NF >= 2) {
+      key = $1 " " $2
+      if (!(key in seen)) {
+        seen[key] = 1
+        print
+        added++
+      }
+    }
+  }
+  END {
+    printf "added=%d\n", added + 0 > "/dev/stderr"
+  }
+'\'' "$auth" - > "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$auth"
+total=$(grep -cE "^[[:space:]]*ssh-" "$auth" || true)
+printf "total=%s\n" "$total"'
+
+build_ssh_config_block() {
+  local line lbl addr _ i a u
+  printf '# BEGIN ssh2 managed hosts\n'
+  if [[ -r $SSH2_CONFIG ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${line%%#*}
+      read -r lbl addr _ <<< "$line"
+      [[ -n ${lbl:-} && -n ${addr:-} ]] || continue
+      printf 'Host %s\n    HostName %s\n' "$lbl" "$addr"
+    done < "$SSH2_CONFIG"
+  fi
+  printf '# END ssh2 managed hosts\n'
+  if (( ${#active_indices[@]} > 0 )); then
+    printf '# BEGIN ssh-mesh users\n'
+    for i in "${active_indices[@]}"; do
+      a=${aliases[i]}
+      u=${actual_users[i]:-${users[i]:-}}
+      [[ -n $u ]] || continue
+      printf 'Host %s\n    User %s\n' "$a" "$u"
+    done
+    printf '# END ssh-mesh users\n'
+  fi
+}
+
+REMOTE_SYNC_CONFIG_SH='set -e
+umask 077
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+cfg="$HOME/.ssh/config"
+if [ -L "$cfg" ] || { [ -e "$cfg" ] && [ ! -f "$cfg" ]; }; then
+  echo "Refusing symlink/special ~/.ssh/config" >&2
+  exit 1
+fi
+tmp="$HOME/.ssh/.config.mesh.$$"
+blk="$HOME/.ssh/.config.blk.$$"
+trap "rm -f \"$tmp\" \"$blk\"" EXIT
+cat > "$blk"
+if [ -f "$cfg" ]; then
+  awk '\''
+    $0 == "# BEGIN ssh2 managed hosts" { skip1 = 1; next }
+    $0 == "# END ssh2 managed hosts"   { skip1 = 0; next }
+    $0 == "# BEGIN ssh-mesh users"     { skip2 = 1; next }
+    $0 == "# END ssh-mesh users"       { skip2 = 0; next }
+    !skip1 && !skip2 { print }
+  '\'' "$cfg" > "$tmp"
+else
+  : > "$tmp"
+fi
+cat "$blk" >> "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$cfg"
+echo "config_synced"'
+
+# Optional network discovery / scan reporting (reuses ssh2 helpers).
+if (( do_discover )); then
+  printf '==> mDNS LAN SSH discovery (_ssh._tcp)\n'
+  if [[ -r "$REPO_DIR/lib/ssh2-mdns.sh" ]]; then
+    # shellcheck source=lib/ssh2-mdns.sh
+    source "$REPO_DIR/lib/ssh2-mdns.sh"
+    found_mdns=0
+    while IFS=$'\t' read -r mhost maddr mport; do
+      [[ -n ${mhost:-} ]] || continue
+      found_mdns=1
+      printf '  %-28s %s:%s\n' "$mhost" "$maddr" "$mport"
+    done < <(ssh2_mdns)
+    (( found_mdns )) || printf '  (no _ssh._tcp services discovered)\n'
+  else
+    printf '  lib/ssh2-mdns.sh not found; skipping mDNS discovery.\n' >&2
+  fi
+fi
+
+if (( do_scan )); then
+  printf '==> Nmap TCP 22 scan (%s)\n' "$scan_subnet"
+  if command -v nmap >/dev/null 2>&1; then
+    nmap -sT -Pn -p 22 --open -oG - "$scan_subnet" | awk '
+      /^Host: / && /Ports: 22\/open\/tcp\// {
+        h = $3; gsub(/^\(|\)$/, "", h)
+        if (!seen[$2]++) printf "  %-16s %s\n", $2, (h == "" ? "(no reverse DNS)" : h)
+      }
+    '
+  else
+    printf '  nmap not installed; install nmap to use --scan.\n' >&2
+  fi
+fi
+
+# Load target hosts from hosts.conf (or ad-hoc --hosts entries).
+aliases=()
+hostnames=()
+oses=()
+endpoints=()
+targets=()
+users=()
+
+if [[ -r $HOSTS_FILE ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%%#*}
+    read -r a h o _ <<< "$line"
+    [[ -n ${a:-} ]] || continue
+    if [[ -n $hosts_csv ]] && [[ ,$hosts_csv, != *",$a,"* && ,$hosts_csv, != *",$h,"* ]]; then
+      continue
+    fi
+    aliases+=("$a")
+    hostnames+=("${h:-$a}")
+    oses+=("${o:-linux}")
+  done < "$HOSTS_FILE"
+fi
+
+# Allow --hosts to include an ad-hoc host not yet in hosts.conf.
+if [[ -n $hosts_csv ]]; then
+  IFS=',' read -r -a req_hosts <<< "$hosts_csv"
+  for req in "${req_hosts[@]}"; do
+    [[ -n $req ]] || continue
+    matched=0
+    for i in "${!aliases[@]}"; do
+      if [[ ${aliases[i]} == "$req" || ${hostnames[i]} == "$req" ]]; then
+        matched=1
+        break
+      fi
+    done
+    if (( ! matched )); then
+      aliases+=("$req")
+      hostnames+=("$req")
+      oses+=("unknown")
+    fi
+  done
+fi
+
+if (( ${#aliases[@]} == 0 )); then
+  printf 'No mesh hosts selected.\n' >&2
+  exit 1
+fi
+
+# Resolve endpoint (alias if in ~/.ssh/config, else IP from ssh2.config, else alias) and user.
+for i in "${!aliases[@]}"; do
+  a=${aliases[i]}
+  ip=$(lookup_ssh2_ip "$a" || true)
+  if (( sync_config )) && [[ -n $ip ]]; then
+    # When syncing config, use the live ssh2.config IP before remote config is updated.
+    ep=$ip
+  elif ssh_config_has_host "$a"; then
+    ep=$a
+  elif [[ -n $ip ]]; then
+    ep=$ip
+  else
+    ep=$a
+  fi
+  endpoints+=("$ep")
+
+  u=""
+  if u=$(lookup_user_override "$a"); then
+    :
+  else
+    u=$(ssh_config_user_for_host "$a" || true)
+  fi
+  users+=("$u")
+  if [[ -n $u ]]; then
+    targets+=("${u}@${ep}")
+  else
+    targets+=("$ep")
+  fi
+done
+
+printf '==> SSH mesh targets (%d PCs, local=%s)\n' "${#aliases[@]}" "$LOCAL_HOST_FULL"
+
+if (( preview )); then
+  ok_n=0
+  boot_n=0
+  unreach_n=0
+  for i in "${!aliases[@]}"; do
+    a=${aliases[i]}
+    h=${hostnames[i]}
+    o=${oses[i]}
+    t=${targets[i]}
+    if is_local_host "$a" "$h"; then
+      if [[ -f "$HOME/.ssh/id_ed25519" ]] && ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then
+        printf '  [LOCAL  ] %-14s (%-5s) passwordless id_ed25519 ready\n' "$a" "$o"
+      else
+        printf '  [LOCAL  ] %-14s (%-5s) would generate passwordless id_ed25519\n' "$a" "$o"
+      fi
+      ok_n=$((ok_n + 1))
+      continue
+    fi
+    err=$(ssh -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new "$t" 'printf "%s@%s" "$(id -un)" "$(hostname -s 2>/dev/null || hostname)"' 2>&1) && rc=0 || rc=$?
+    if (( rc == 0 )); then
+      printf '  [OK     ] %-14s (%-5s) passwordless SSH ready (%s)\n' "$a" "$o" "$err"
+      ok_n=$((ok_n + 1))
+    elif printf '%s' "$err" | grep -qiE 'permission denied|authentication'; then
+      printf '  [BOOT   ] %-14s (%-5s) reachable at %s — needs 1-time password bootstrap\n' "$a" "$o" "$t"
+      boot_n=$((boot_n + 1))
+    else
+      printf '  [OFFLINE] %-14s (%-5s) unreachable at %s (%s)\n' "$a" "$o" "$t" "$(printf '%s' "$err" | tr '\n' ' ' | cut -c1-80)"
+      unreach_n=$((unreach_n + 1))
+    fi
+  done
+  printf '\nPreview summary: %d ready, %d need 1-time bootstrap, %d unreachable.\n' "$ok_n" "$boot_n" "$unreach_n"
+  if (( boot_n > 0 )); then
+    printf 'Run in a terminal to enroll all reachable PCs:\n'
+    printf '  ./bin/ssh-mesh-setup --sync-config\n'
+    printf '(Pass --user mac-2022=<mac-username> if macOS uses a different username.)\n'
+  fi
+  exit 0
+fi
+
+# Step 1: Ensure local passwordless Ed25519 keypair.
+printf '\n==> Step 1: Ensure local passwordless Ed25519 keypair\n'
+local_key_row=$(sh -c "$REMOTE_ENSURE_KEY_SH")
+local_actual_user=${local_key_row%%$'\t'*}
+local_pub=${local_key_row#*$'\t'}
+printf '  local (%s@%s): %s\n' "$local_actual_user" "$LOCAL_HOST_SHORT" "$(awk '{print $1, substr($2,1,16)"...", $3}' <<<"$local_pub")"
+
+# Step 2: Check / bootstrap each remote host so local key has passwordless access.
+printf '\n==> Step 2: Check and bootstrap remote hosts\n'
+active_indices=()
+failed_hosts=()
+
+for i in "${!aliases[@]}"; do
+  a=${aliases[i]}
+  h=${hostnames[i]}
+  o=${oses[i]}
+  ep=${endpoints[i]}
+  t=${targets[i]}
+
+  if is_local_host "$a" "$h"; then
+    printf '  %-14s local host\n' "$a"
+    active_indices+=("$i")
+    continue
+  fi
+
+  err=$(ssh -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=accept-new "$t" true 2>&1) && rc=0 || rc=$?
+  if (( rc == 0 )); then
+    printf '  %-14s OK (already passwordless via %s)\n' "$a" "$t"
+    active_indices+=("$i")
+    continue
+  fi
+
+  if ! printf '%s' "$err" | grep -qiE 'permission denied|authentication'; then
+    printf '  %-14s UNREACHABLE (%s)\n' "$a" "$(printf '%s' "$err" | tr '\n' ' ' | cut -c1-90)" >&2
+    failed_hosts+=("$a")
+    continue
+  fi
+
+  if (( batch )) || [[ ! -t 0 || ! -t 1 ]]; then
+    printf '  %-14s NEEDS INTERACTIVE BOOTSTRAP (run in a terminal without --batch)\n' "$a" >&2
+    failed_hosts+=("$a")
+    continue
+  fi
+
+  # Interactive 1-time password bootstrap: optionally confirm username for macOS or non-default accounts.
+  boot_user=${users[i]}
+  if [[ -z $boot_user ]]; then
+    boot_user=$LOCAL_USER
+  fi
+  if [[ $o == macos ]] && ! lookup_user_override "$a" >/dev/null 2>&1; then
+    read -r -p "  Username for $a ($ep) [$boot_user]: " entered_user
+    boot_user=${entered_user:-$boot_user}
+    users[i]=$boot_user
+    user_overrides+=("${a}=${boot_user}")
+  fi
+  t="${boot_user}@${ep}"
+  targets[i]=$t
+
+  printf '  %-14s Bootstrapping %s (enter password once)...\n' "$a" "$t"
+  if printf '%s\n' "$local_pub" | ssh -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new "$t" "$REMOTE_MERGE_KEYS_SH" >/dev/null; then
+    if ssh -o BatchMode=yes -o ConnectTimeout=4 "$t" true >/dev/null 2>&1; then
+      printf '  %-14s Bootstrapped OK (passwordless verified)\n' "$a"
+      active_indices+=("$i")
+    else
+      printf '  %-14s Bootstrap uploaded key, but BatchMode auth still failed (check remote ~/.ssh permissions or sshd_config)\n' "$a" >&2
+      failed_hosts+=("$a")
+    fi
+  else
+    printf '  %-14s Bootstrap FAILED\n' "$a" >&2
+    failed_hosts+=("$a")
+  fi
+done
+
+if (( ${#active_indices[@]} == 0 )); then
+  printf 'No reachable/authenticated hosts to sync.\n' >&2
+  exit 1
+fi
+
+# Step 3: Ensure every active host has its own local Ed25519 keypair and collect public keys + usernames.
+printf '\n==> Step 3: Collect public keys from %d active PCs\n' "${#active_indices[@]}"
+pubkeys=()
+actual_users=()
+for i in "${!aliases[@]}"; do
+  actual_users+=("")
+done
+for i in "${active_indices[@]}"; do
+  a=${aliases[i]}
+  h=${hostnames[i]}
+  t=${targets[i]}
+  if is_local_host "$a" "$h"; then
+    ruser=$local_actual_user
+    pub=$local_pub
+  else
+    key_row=$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$t" "$REMOTE_ENSURE_KEY_SH")
+    ruser=${key_row%%$'\t'*}
+    pub=${key_row#*$'\t'}
+  fi
+  actual_users[i]=$ruser
+  printf '  %-14s (%s) %s\n' "$a" "$ruser" "$(awk '{print $1, substr($2,1,16)"...", $3}' <<<"$pub")"
+  pubkeys+=("$pub")
+done
+
+# Step 4: Distribute all collected public keys (and optional ~/.ssh/config block) to every active PC.
+printf '\n==> Step 4: Distribute %d public keys to all %d active PCs\n' "${#pubkeys[@]}" "${#active_indices[@]}"
+payload=""
+for k in "${pubkeys[@]}"; do
+  payload="${payload}${k}"$'\n'
+done
+
+cfg_block=""
+if (( sync_config )); then
+  cfg_block=$(build_ssh_config_block)
+fi
+
+for i in "${active_indices[@]}"; do
+  a=${aliases[i]}
+  h=${hostnames[i]}
+  t=${targets[i]}
+  if is_local_host "$a" "$h"; then
+    res=$(printf '%s' "$payload" | sh -c "$REMOTE_MERGE_KEYS_SH" 2>&1 | tr '\n' ' ')
+    if (( sync_config )); then
+      cfg_res=$(printf '%s\n' "$cfg_block" | sh -c "$REMOTE_SYNC_CONFIG_SH" 2>&1)
+      res="$res $cfg_res"
+    fi
+  else
+    res=$(printf '%s' "$payload" | ssh -o BatchMode=yes -o ConnectTimeout=5 "$t" "$REMOTE_MERGE_KEYS_SH" 2>&1 | tr '\n' ' ')
+    if (( sync_config )); then
+      cfg_res=$(printf '%s\n' "$cfg_block" | ssh -o BatchMode=yes -o ConnectTimeout=5 "$t" "$REMOTE_SYNC_CONFIG_SH" 2>&1)
+      res="$res $cfg_res"
+    fi
+  fi
+  printf '  %-14s %s\n' "$a" "$res"
+done
+
+# Step 5: Verify full N x N mesh across all active PCs.
+verify_rc=0
+if (( do_verify )); then
+  printf '\n==> Step 5: Verify %dx%d passwordless SSH mesh\n' "${#active_indices[@]}" "${#active_indices[@]}"
+  mesh_targets=""
+  for i in "${active_indices[@]}"; do
+    # Prefer alias when config was synced (includes User per host), otherwise explicit user@endpoint.
+    if (( sync_config )); then
+      mesh_targets="${mesh_targets} ${aliases[i]}"
+    else
+      mesh_targets="${mesh_targets} ${actual_users[i]}@${endpoints[i]}"
+    fi
+  done
+  for i in "${active_indices[@]}"; do
+    a=${aliases[i]}
+    h=${hostnames[i]}
+    t=${targets[i]}
+    vcmd="ok=0; fail=0; for dest in $mesh_targets; do if ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \"\$dest\" hostname >/dev/null 2>&1; then ok=\$((ok+1)); else fail=\$((fail+1)); printf 'FAIL:%s ' \"\$dest\"; fi; done; printf 'OK=%d FAIL=%d\n' \"\$ok\" \"\$fail\""
+    if is_local_host "$a" "$h"; then
+      vout=$(sh -c "$vcmd")
+    else
+      vout=$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$t" "$vcmd")
+    fi
+    printf '  %-14s %s\n' "$a" "$vout"
+    printf '%s' "$vout" | grep -q 'FAIL=0' || verify_rc=1
+  done
+fi
+
+if (( ${#failed_hosts[@]} > 0 )); then
+  printf '\nSkipped/unreachable hosts: %s\n' "${failed_hosts[*]}" >&2
+  exit 1
+fi
+exit "$verify_rc"

@@ -13,13 +13,37 @@ aliases, and opt-in Avahi `_ssh._tcp` discovery across Omarchy PCs.
 
 ## Key Files
 
-- `ssh2`: interactive target picker (`--no-mdns`, `--scan [CIDR]`, `--sync-ssh-config`)
+- `ssh2`: interactive target picker (`--no-mdns`, `--scan [CIDR]`, `--sync-ssh-config`, `--setup-mesh`)
+- `bin/ssh-mesh-setup`: portable Linux/macOS (Bash 3.2+) all-to-all passwordless SSH mesh bootstrap and verifier
+- `omarchy/modules/19-ssh-mesh/hosts.conf`: full 9-PC SSH mesh list (8 Omarchy PCs including `imac-2019` and `mac-2016`, plus macOS `mac-2022`)
 - `ssh2.config`: manual `label ip-address` host list for the home LAN
 - `lib/ssh2-mdns.sh`: bounded IPv4 mDNS discovery (Avahi on Linux, Bonjour on macOS)
 - `lib/ssh2-config.sh`: manages the `# BEGIN ssh2 managed hosts` block in `~/.ssh/config`
 - `omarchy/mdns/setup.sh` and `omarchy/mdns/ssh.service.in`: opt-in Omarchy installer
   for `sshd`, `avahi-daemon`, and `/etc/avahi/services/ssh2.service`
 - `omarchy/mdns/README.md`: full security notes, limits, and macOS Bonjour instructions
+
+## All-to-All Passwordless SSH Mesh (9 PCs: 8 Omarchy + macOS `mac-2022`)
+
+Run from **any** of the 9 PCs (Linux or macOS):
+
+```bash
+# 1. Preview reachability, live mDNS/nmap discovery, and which hosts need 1-time password bootstrap:
+./bin/ssh-mesh-setup --preview --discover
+# Or scan the subnet:
+./bin/ssh-mesh-setup --preview --scan 192.168.7.0/24
+
+# 2. Bootstrap unconfigured hosts (prompts once per unbootstrapped PC), collect all 9 public keys,
+#    distribute to ~/.ssh/authorized_keys, sync ~/.ssh/config aliases, and verify the 9x9 mesh:
+./bin/ssh-mesh-setup --sync-config
+# If mac-2022 uses a different macOS username:
+./bin/ssh-mesh-setup --sync-config --user mac-2022=<mac-user>
+# Also available as:
+ssh2 --setup-mesh --sync-config
+./bin/omarchy-ctl fleet apply ssh-mesh
+```
+
+Private keys never leave their host; each PC generates its own Ed25519 key locally and only public keys are merged (deduplicated, preserving existing entries like `herdr-mobile`).
 
 ## Updating `ssh2.config` and `~/.ssh/config`
 
