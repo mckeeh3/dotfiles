@@ -37,6 +37,19 @@ bash omarchy/tests/run-all.sh
 bash omarchy/tests/run-all.sh --fast
 ```
 
+## AI agent instructions and project skills
+
+This repository is configured for Codex, Pi, Claude Code, and Gemini Neon /
+Antigravity from a single source of truth:
+
+- `AGENTS.md` (canonical instructions), with `CLAUDE.md` and `GEMINI.md`
+  symlinked to it.
+- `.agents/skills/` (with per-skill symlinks in `.claude/skills/`): project-local
+  skills (`omarchy-setup-pc`, `omarchy-fleet-audit`, `omarchy-add-config`,
+  `ssh2-lan-networking`) for operating and maintaining this dotfiles repo.
+- `omarchy/skills/`: global user skills (such as `unslop`) installed across all
+  projects via `bash omarchy/skills/setup.sh --apply`.
+
 Do not use `arch-linux-setup.sh` on Omarchy; it deploys the legacy Arch Zsh and
 application configs. Local overrides and installer backups stay outside Git.
 

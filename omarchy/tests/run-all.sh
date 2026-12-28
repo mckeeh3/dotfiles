@@ -43,6 +43,7 @@ bash_scripts=(
   omarchy/tests/skills-setup.sh
   omarchy/tests/repeatable-setup.sh
   omarchy/tests/check.sh
+  omarchy/tests/agent-docs.sh
   ssh2
   lib/ssh2-config.sh
   lib/ssh2-mdns.sh
@@ -73,6 +74,7 @@ bash omarchy/tests/java-setup.sh
 bash omarchy/tests/skills-setup.sh
 bash omarchy/tests/repeatable-setup.sh
 bash omarchy/tests/check.sh
+bash omarchy/tests/agent-docs.sh
 
 echo '==> ssh2 and mDNS unit tests'
 python3 -m unittest discover -s tests -p 'test_ssh2*.py'
