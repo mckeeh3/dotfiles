@@ -70,17 +70,43 @@ chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH"
 
 # 1. MEGAsync drop-in setup
-mega="$repo/omarchy/megasync/setup.sh"
+mega_dir="$repo/omarchy/megasync"
+mega="$mega_dir/setup.sh"
+mega_dest="$XDG_CONFIG_HOME/systemd/user/app-megasync@autostart.service.d/wait-for-tray.conf"
 bash -n "$mega"
 bash "$mega" | grep -q 'Would install:' || fail 'megasync preview'
-[[ ! -e "$XDG_CONFIG_HOME/systemd/user/app-megasync@autostart.service.d/wait-for-tray.conf" ]] || fail 'megasync preview mutated'
+[[ ! -e $mega_dest ]] || fail 'megasync preview mutated'
 bash "$mega" --apply | grep -q 'Installed:' || fail 'megasync apply'
-cmp -s "$repo/omarchy/megasync/wait-for-tray.conf" \
-  "$XDG_CONFIG_HOME/systemd/user/app-megasync@autostart.service.d/wait-for-tray.conf" || fail 'megasync mismatch'
+cmp -s "$mega_dir/wait-for-tray.conf" "$mega_dest" || fail 'megasync mismatch'
 grep -q '^systemctl --user daemon-reload$' "$CALLS" || fail 'megasync missing daemon-reload'
 bash "$mega" --apply | grep -q 'Already installed:' || fail 'megasync rerun not idempotent'
-printf 'custom\n' > "$XDG_CONFIG_HOME/systemd/user/app-megasync@autostart.service.d/wait-for-tray.conf"
-if bash "$mega" --apply >/dev/null 2>&1; then fail 'megasync overwrote differing file'; fi
+
+mega_legacy="$tmp/wait-for-tray.legacy.conf"
+cat > "$mega_legacy" <<'EOF'
+# MEGAsync opens a window if it starts before the desktop tray is ready.
+[Service]
+TimeoutStartSec=45s
+ExecStartPre=/usr/bin/bash -c 'until /usr/bin/busctl --user --timeout=2s get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher IsStatusNotifierHostRegistered 2>/dev/null | /usr/bin/grep -qx "b true"; do /usr/bin/sleep 0.5; done'
+EOF
+cp -- "$mega_legacy" "$mega_dest"
+: > "$CALLS"
+bash "$mega" | grep -q 'Would back up and update:' || fail 'megasync upgrade preview'
+cmp -s "$mega_legacy" "$mega_dest" || fail 'megasync upgrade preview mutated'
+[[ ! -s $CALLS ]] || fail 'megasync preview called systemctl'
+bash "$mega" --apply > "$tmp/mega-upgrade"
+grep -q '^Backup: ' "$tmp/mega-upgrade" || fail 'megasync upgrade missing backup'
+mega_backup=$(grep '^Backup: ' "$tmp/mega-upgrade")
+cmp -s "$mega_legacy" "${mega_backup#Backup: }" || fail 'megasync backup mismatch'
+cmp -s "$mega_dir/wait-for-tray.conf" "$mega_dest" || fail 'megasync upgrade mismatch'
+grep -q '^systemctl --user daemon-reload$' "$CALLS" || fail 'megasync upgrade missing daemon-reload'
+
+printf 'custom\n' > "$mega_dest"
+if bash "$mega" --apply >/dev/null 2>&1; then fail 'megasync accepted differing file'; fi
+grep -qx custom "$mega_dest" || fail 'megasync overwrote differing file'
+mv -- "$mega_dest" "$tmp/mega-custom"
+ln -s -- "$tmp/mega-custom" "$mega_dest"
+if bash "$mega" --apply >/dev/null 2>&1; then fail 'megasync accepted symlink'; fi
+[[ -L $mega_dest ]] && grep -qx custom "$tmp/mega-custom" || fail 'megasync overwrote symlink'
 
 # 2. Stellar theme contrast setup
 stellar="$repo/omarchy/themes/stellar/setup.sh"

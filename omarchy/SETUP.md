@@ -1283,20 +1283,22 @@ install the [systemd drop-in](megasync/wait-for-tray.conf) from the repository
 root as the desktop user:
 
 ```bash
-bash omarchy/megasync/setup.sh
-bash omarchy/megasync/setup.sh --apply
+bin/omarchy-ctl plan megasync
+bin/omarchy-ctl apply megasync
 ```
 
-After a manual merge, run `systemctl --user daemon-reload` too. Log out and
-back in. Confirm the MEGAsync tray icon appears without a window, then check
+Apply backs up and replaces the original 45-second repo drop-in, but leaves
+custom drop-ins alone. After a manual merge, run `systemctl --user daemon-reload`.
+Log out and back in. Confirm the MEGAsync tray icon appears without a window, then check
 that `ActiveState=active` and `DropInPaths` includes `wait-for-tray.conf`:
 
 ```bash
 systemctl --user show app-megasync@autostart.service -p ActiveState -p DropInPaths
 ```
 
-If the tray never registers, startup times out after 45 seconds. Check the
-Omarchy tray and `journalctl --user -b -u app-megasync@autostart.service`.
+MEGAsync starts as soon as the tray registers. If the tray still isn't ready
+after 90 seconds, MEGAsync starts anyway and may open a window. If it doesn't
+start, check `journalctl --user -b -u app-megasync@autostart.service`.
 To undo the wait, remove only the drop-in you installed or restore its backup,
 then run `systemctl --user daemon-reload`. Leave the app's own login entry intact.
 
