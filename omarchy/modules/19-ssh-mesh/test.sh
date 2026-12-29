@@ -27,10 +27,10 @@ bash -n "$repo/bin/ssh-mesh-setup"
 bash "$repo/bin/ssh-mesh-setup" --help >/dev/null
 bash "$repo/ssh2" --setup-mesh --help >/dev/null
 
-# Prepare mock fleet: local host + remote-a (linux) + remote-b (macos, user=hugh)
-local_host=$(hostname)
+# Keep the mock local hostname distinct from the fake remotes on any test runner.
+export MOCK_LOCAL_HOST=mesh-test-local
 cat > "$tmp/hosts.conf" <<EOF
-local-pc   $local_host   linux
+local-pc   $MOCK_LOCAL_HOST   linux
 imac-2019  imac-2019     linux
 mac-2022   mac-2022      macos
 EOF
@@ -72,17 +72,18 @@ while (( $# )); do
 done
 
 case "$target" in
-  *192.168.7.60|imac-2019) rhome="$MOCK_REMOTE_A"; ruser="hxmc" ;;
-  hugh@192.168.7.237|hugh@mac-2022|mac-2022) rhome="$MOCK_REMOTE_B"; ruser="hugh" ;;
-  *192.168.7.127|local-pc) rhome="$HOME"; ruser="hxmc" ;;
+  *192.168.7.60|imac-2019) rhome="$MOCK_REMOTE_A"; ruser="hxmc"; rhost=imac-2019 ;;
+  hugh@192.168.7.237|hugh@mac-2022|mac-2022) rhome="$MOCK_REMOTE_B"; ruser="hugh"; rhost=mac-2022 ;;
+  *192.168.7.127|local-pc) rhome="$HOME"; ruser="hxmc"; rhost="$MOCK_LOCAL_HOST" ;;
   *) echo "Permission denied (publickey,password)." >&2; exit 255 ;;
 esac
 
-if [[ $cmd == hostname ]]; then
-  printf '%s\n' "$target"
-  exit 0
-fi
-HOME="$rhome" MOCK_REMOTE_USER="$ruser" sh -c "$cmd"
+HOME="$rhome" MOCK_REMOTE_USER="$ruser" MOCK_REMOTE_HOST="$rhost" sh -c "$cmd"
+MOCK
+cat > "$tmp/bin/hostname" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "${MOCK_REMOTE_HOST:-$MOCK_LOCAL_HOST}"
 MOCK
 cat > "$tmp/bin/id" <<'MOCK'
 #!/usr/bin/env bash
@@ -92,7 +93,7 @@ else
   /usr/bin/id "$@"
 fi
 MOCK
-chmod +x "$tmp/bin/ssh" "$tmp/bin/id"
+chmod +x "$tmp/bin/ssh" "$tmp/bin/hostname" "$tmp/bin/id"
 
 export MOCK_REMOTE_A="$tmp/remote-a" MOCK_REMOTE_B="$tmp/remote-b"
 export SSH_MESH_HOSTS_FILE="$tmp/hosts.conf" SSH_MESH_SSH2_CONFIG="$tmp/ssh2.config"
